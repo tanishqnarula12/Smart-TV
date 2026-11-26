@@ -2,35 +2,63 @@
    -------------------------------------------------------------------------
    Keeps a WebSocket open to server.py and handles phone-remote commands
    while the TV is showing an app (any page that isn't the TVX dashboard):
-     Home        -> open TVX in the current tab
+     Home        -> TVX (music keeps playing in the background, see NOW PLAYING)
      Back        -> exit video fullscreen, else the app's previous page, else TVX
-     Fullscreen  -> toggle the whole Chrome window fullscreen (TV mode)
+     Fullscreen  -> the video fills the screen, else the window toggles full screen
      voice       -> shown on the page; finished phrases go to TVX (#voice=...)
+     open        -> a link sent from the phone opens here (SEND TO TV)
+     ptr/click/scroll -> the phone's touchpad mouse (drawn by content.js)
      everything else -> passed to content.js in the page (move, OK, play...)
-   It only connects after TVX has been opened in this browser session.
-   On the TVX dashboard itself it does nothing (except Fullscreen), because
-   the dashboard handles the remote on its own.
+   Also: YouTube's TV app, Continue watching, Now playing and the sleep timer
+   (sections below). It only connects after TVX has been opened in this
+   browser session. On the TVX dashboard itself it only handles Fullscreen
+   and sent links, because the dashboard handles the remote on its own.
    ========================================================================= */
 
 const TVX_PORT = '8000';
 const WS_URL = 'ws://localhost:8000/ws?role=tv';
 const HEALTH_URL = 'http://localhost:8000/healthz';
+// YouTube only serves its TV app to TVs. Keep in sync with rules.json and tv-ua.js.
+const TV_UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36';
 const quiet = () => {};   // Chrome API calls can fail while the extension reloads; that's fine
 // The TVX address you actually use (localhost, penguin.linux.test, 127.0.0.1...).
-// content.js reports it whenever TVX is open; Home goes back to the same one.
+// bridge.js reports it whenever TVX is open; Home goes back to the same one.
 let tvxUrl = 'http://localhost:8000/';
 chrome.storage.local.get('tvxUrl').then((v) => { if (v.tvxUrl) tvxUrl = v.tvxUrl; }, quiet);
-chrome.runtime.onMessage.addListener((msg, sender) => {
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg) return;
+  const tab = sender.tab;
   // content.js: Back found nothing to go back to in this tab.
-  if (msg && msg.goHome && sender.tab) { Promise.resolve(goHome(sender.tab)).catch(quiet); return; }
-  if (msg && msg.tvxOrigin) {
+  if (msg.goHome && tab) { homeFrom(tab).catch(quiet); return; }
+  if (msg.tvxOrigin) {
     tvxUrl = msg.tvxOrigin + '/';
     chrome.storage.local.set({ tvxUrl, autoSkip: msg.autoSkip !== 'off' }).catch(quiet);
     // TVX just loaded, so its server is up: start using the remote (and connect now).
     chrome.storage.session.set({ tvxInUse: true }).then(() => { retry = 0; connect(); }, quiet);
-    if (sender.tab) applyTvMode(sender.tab, msg.tvMode).catch(quiet);
+    if (tab) applyTvMode(tab, msg.tvMode).catch(quiet);
+    return;
   }
+  if (msg.cw) { saveContinue(msg.cw).catch(quiet); return; }
+  if (msg.npMeta && tab) { updateNowPlaying(tab.id, msg.npMeta).catch(quiet); return; }
+  if (msg.focusAudio && tab) { pauseMusicFor(tab.id).catch(quiet); return; }
+  if (msg.askFill && tab) {
+    takeFill(tab.id).then((fill) => {
+      reply({ fill });
+      if (fill) setWindowFullscreen(tab, true).catch(quiet);
+    }, () => reply({ fill: false }));
+    return true;                                     // answers asynchronously
+  }
+  if (msg.cmd) { runCommand(msg.cmd, tab).catch(quiet); return; }
 });
+
+/* Requests from the TVX home screen (bridge.js). */
+async function runCommand(cmd, tab) {
+  if (cmd.fillNext && tab) return markFill(tab.id);
+  if ('sleep' in cmd) return setSleep(Number(cmd.sleep) || 0);
+  if (cmd.np) return nowPlayingCommand(cmd);
+  if (cmd.clearContinue) return chrome.storage.local.set({ continue: [] });
+}
 
 /* TV mode: whenever TVX opens, make its window full screen (no tabs, address
    bar or ChromeOS shelf). Window-level full screen stays on inside apps.
@@ -106,7 +134,11 @@ function scheduleRetry(delay) {
 // alarm wakes it and reconnects, unless a retry is already waiting.
 setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send('{"t":"hb"}'); }, 20000);
 try { Promise.resolve(chrome.alarms.create('tvx-keepalive', { periodInMinutes: 1 })).catch(quiet); } catch {}
-chrome.alarms.onAlarm.addListener(() => { if (!retryTimer) connect(); });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'tvx-sleep') goToSleep().catch(quiet);
+  else if (alarm.name === 'tvx-sleep-warn') warnSleep().catch(quiet);
+  else if (!retryTimer) connect();
+});
 connect();
 
 // Any page served on TVX's port counts as TVX, whatever host name was used to open it.
@@ -153,12 +185,15 @@ function toPage(tab, msg) {
   return chrome.tabs.sendMessage(tab.id, msg).catch(() => null);
 }
 
+const REMOTE_TYPES = ['key', 'text', 'submit', 'voice', 'open', 'ptr', 'click', 'scroll'];
+
 async function handle(raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
-  if (!['key', 'text', 'submit', 'voice'].includes(msg.t)) return;
+  if (!REMOTE_TYPES.includes(msg.t)) return;
 
   const tab = await activeTab();
+  if (msg.t === 'open') return openLink(tab, msg.url);   // wherever you are, TVX included
   if (msg.t === 'key' && msg.k === 'Fullscreen') {
     // In an app with a video, the video fills the screen (and the window goes
     // full screen). Elsewhere (TVX, pages without video) the window toggles.
@@ -173,7 +208,7 @@ async function handle(raw) {
   }
   if (tab && isTVX(tab.url)) return;                 // the dashboard handles it
 
-  if (msg.t === 'key' && msg.k === 'Home') return goHome(tab);
+  if (msg.t === 'key' && msg.k === 'Home') return homeFrom(tab);
 
   // Voice inside an app: show it on the page; a finished phrase the page can't
   // handle itself ("pause", "mute"...) is run by TVX, e.g. "open Netflix".
@@ -192,7 +227,7 @@ async function handle(raw) {
     // this tab do we fall back to Chrome's Back, then TVX.
     const reply = tab ? await toPage(tab, msg) : null;
     if (reply && reply.handled) { if (tab) backedAt.set(tab.id, Date.now()); return; }
-    if (reply) return goHome(tab);                   // the page had nothing to go back to
+    if (reply) return homeFrom(tab);                 // the page had nothing to go back to
     try { await chrome.tabs.goBack(tab.id); }
     catch { await goHome(tab); }
     return;
@@ -218,7 +253,238 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => backedAt.delete(tabId));
 
 // Toolbar button and Alt+Shift+H: back to TVX.
-chrome.action.onClicked.addListener((tab) => { Promise.resolve(goHome(tab)).catch(quiet); });
+chrome.action.onClicked.addListener((tab) => { homeFrom(tab).catch(quiet); });
 chrome.commands.onCommand.addListener((cmd) => {
-  if (cmd === 'tvx-home') activeTab().then(goHome).catch(quiet);
+  if (cmd === 'tvx-home') activeTab().then(homeFrom).catch(quiet);
+});
+
+/* ===========================================================================
+   SEND TO TV
+   A link shared from the phone opens in the current tab. YouTube video links
+   open on YouTube's watch page (YouTube's TV app ignores links to a video),
+   and the video fills the screen as soon as it plays.
+   =========================================================================== */
+const YT_ID = /^[\w-]{11}$/;
+
+function youtubeId(u) {
+  const host = u.hostname.replace(/^(www|m|music)\./, '');
+  if (host === 'youtu.be') { const id = u.pathname.slice(1).split('/')[0]; return YT_ID.test(id) ? id : null; }
+  if (host !== 'youtube.com' && host !== 'youtube-nocookie.com') return null;
+  if (u.pathname === '/watch') { const id = u.searchParams.get('v') || ''; return YT_ID.test(id) ? id : null; }
+  const m = u.pathname.match(/^\/(?:live|embed|v)\/([\w-]{11})(?:[/?]|$)/);
+  return m ? m[1] : null;
+}
+
+// "90", "90s", "1m30s", "1h2m3s" -> seconds
+function startSeconds(u) {
+  const t = u.searchParams.get('t') || u.searchParams.get('start') || '';
+  if (/^\d+s?$/.test(t)) return parseInt(t, 10);
+  const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
+}
+
+function linkFor(raw) {
+  let u;
+  try { u = new URL(String(raw || '').trim()); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || u.href.length > 2000) return null;
+  const id = youtubeId(u);
+  if (id) {
+    const t = startSeconds(u);
+    return { url: `https://www.youtube.com/watch?v=${id}${t ? `&t=${t}s` : ''}`, fill: true };
+  }
+  return { url: u.href, fill: false };
+}
+
+async function openLink(tab, raw) {
+  const link = linkFor(raw);
+  if (!link) return;
+  if (!tab) tab = await chrome.tabs.create({ url: 'about:blank' });
+  if (link.fill) await markFill(tab.id);
+  await chrome.tabs.update(tab.id, { url: link.url, active: true });
+}
+
+/* "Fill the screen when the video starts": set for a tab just before TVX or
+   a sent link opens a video in it; content.js asks once the video plays. */
+async function markFill(tabId) {
+  const { fill = {} } = await chrome.storage.session.get('fill');
+  fill[tabId] = Date.now();
+  await chrome.storage.session.set({ fill });
+}
+async function takeFill(tabId) {
+  const { fill = {} } = await chrome.storage.session.get('fill');
+  const at = fill[tabId];
+  if (!at) return false;
+  delete fill[tabId];
+  await chrome.storage.session.set({ fill });
+  return Date.now() - at < 60000;
+}
+
+/* ===========================================================================
+   YOUTUBE'S TV APP (youtube.com/tv)
+   rules.json changes the page request's User-Agent; this adds the same for
+   every other request that tab makes while it's on /tv, and removes it when
+   the tab leaves. tv-ua.js does the same inside the page.
+   =========================================================================== */
+const isYouTubeTV = (url) => /^https:\/\/www\.youtube\.com\/tv(?:[/?#]|$)/.test(url || '');
+
+async function syncTvRule(tabId, url) {
+  if (tabId < 0) return;
+  const want = isYouTubeTV(url);
+  const has = (await chrome.declarativeNetRequest.getSessionRules()).some((r) => r.id === tabId);
+  if (want === has) return;
+  if (!want) return chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId] });
+  return chrome.declarativeNetRequest.updateSessionRules({
+    addRules: [{
+      id: tabId,
+      priority: 1,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [
+          { header: 'user-agent', operation: 'set', value: TV_UA },
+          { header: 'sec-ch-ua', operation: 'remove' },
+          { header: 'sec-ch-ua-mobile', operation: 'remove' },
+          { header: 'sec-ch-ua-platform', operation: 'remove' },
+        ],
+      },
+      condition: { tabIds: [tabId], requestDomains: ['youtube.com'] },
+    }],
+  });
+}
+chrome.webNavigation.onBeforeNavigate.addListener((d) => { if (d.frameId === 0) syncTvRule(d.tabId, d.url).catch(quiet); });
+chrome.webNavigation.onCommitted.addListener((d) => { if (d.frameId === 0) syncTvRule(d.tabId, d.url).catch(quiet); });
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId] }).catch(quiet);
+});
+
+/* ===========================================================================
+   CONTINUE WATCHING
+   watch.js reports what's playing (title, picture, position). The newest 12
+   are kept; a video watched to the end drops off. TVX shows them as a row.
+   =========================================================================== */
+async function saveContinue(e) {
+  if (!e || typeof e.key !== 'string') return;
+  const { continue: list = [] } = await chrome.storage.local.get('continue');
+  const rest = list.filter((x) => x.key !== e.key);
+  const finished = e.dur > 0 && (e.pos / e.dur > 0.95 || e.dur - e.pos < 30);
+  await chrome.storage.local.set({ continue: finished ? rest : [e, ...rest].slice(0, 12) });
+}
+
+/* ===========================================================================
+   NOW PLAYING
+   Home from an app that's playing music (sound, but no video on screen)
+   leaves it playing in its own tab, like a TV, and opens TVX next to it.
+   TVX shows a "Now playing" card: OK goes back to it, ⏯ on the phone
+   pauses/plays it. A video starting in front pauses it. At most one such
+   tab is kept; Home from anything else replaces the app with TVX as before.
+   =========================================================================== */
+const getNowPlaying = async () => (await chrome.storage.local.get('nowPlaying')).nowPlaying || null;
+const setNowPlaying = (np) => chrome.storage.local.set({ nowPlaying: np || null });
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+
+async function findTVXTab(windowId, exceptId) {
+  const tabs = await chrome.tabs.query({ windowId });
+  return tabs.find((t) => t.id !== exceptId && isTVX(t.url || t.pendingUrl || '')) || null;
+}
+
+async function homeFrom(tab) {
+  if (!tab) return goHome(null);
+  if (isTVX(tab.url)) return;
+  const info = tab.audible ? await toPage(tab, { t: 'np-info' }) : null;
+  if (info && info.keep) {
+    const old = await getNowPlaying();
+    if (old && old.tabId !== tab.id) chrome.tabs.remove(old.tabId).catch(quiet);
+    await setNowPlaying({ tabId: tab.id, ...info.meta, host: hostOf(tab.url), playing: true });
+    const tvx = await findTVXTab(tab.windowId, tab.id);
+    if (tvx) await chrome.tabs.update(tvx.id, { active: true });
+    else await chrome.tabs.create({ windowId: tab.windowId, url: tvxUrl, active: true });
+    return;
+  }
+  // TVX is already open in another tab (next to the music): go there and close this app.
+  const tvx = await findTVXTab(tab.windowId, tab.id);
+  if (tvx) {
+    await chrome.tabs.update(tvx.id, { active: true });
+    await chrome.tabs.remove(tab.id).catch(quiet);
+    return;
+  }
+  return goHome(tab);
+}
+
+async function nowPlayingTab() {
+  const np = await getNowPlaying();
+  if (!np) return null;
+  const tab = await chrome.tabs.get(np.tabId).catch(() => null);
+  if (!tab || isTVX(tab.url)) { await setNowPlaying(null); return null; }
+  return tab;
+}
+
+async function nowPlayingCommand(cmd) {
+  const tab = await nowPlayingTab();
+  if (!tab) return;
+  if (cmd.np === 'open') return chrome.tabs.update(tab.id, { active: true });
+  if (cmd.np === 'toggle' || cmd.np === 'pause') return toPage(tab, { t: 'media', a: cmd.np });
+  if (cmd.np === 'key' && typeof cmd.k === 'string') return toPage(tab, { t: 'media', a: cmd.k });
+}
+
+async function updateNowPlaying(tabId, meta) {
+  const np = await getNowPlaying();
+  if (!np || np.tabId !== tabId) return;
+  const next = { ...np, title: String(meta.title || '').slice(0, 140), artist: String(meta.artist || '').slice(0, 140), artwork: String(meta.artwork || '') };
+  if (JSON.stringify(next) !== JSON.stringify(np)) await setNowPlaying(next);
+}
+
+// A video started in front: pause the music left playing in the background.
+async function pauseMusicFor(tabId) {
+  const np = await getNowPlaying();
+  if (!np || np.tabId === tabId || !np.playing) return;
+  const tab = await nowPlayingTab();
+  if (tab) await toPage(tab, { t: 'media', a: 'pause' });
+}
+
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (!('audible' in change) && !change.url) return;
+  getNowPlaying().then((np) => {
+    if (!np || np.tabId !== tabId) return;
+    if (change.url && isTVX(change.url)) return setNowPlaying(null);
+    if ('audible' in change && change.audible !== np.playing) return setNowPlaying({ ...np, playing: change.audible });
+  }).catch(quiet);
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  getNowPlaying().then((np) => { if (np && np.tabId === tabId) return setNowPlaying(null); }).catch(quiet);
+});
+
+/* ===========================================================================
+   SLEEP TIMER
+   Set from TVX (Settings, or "sleep in 30 minutes"). A minute before, the
+   TV shows a warning; then every video and song is paused and TVX shows a
+   black screen, so ChromeOS can switch the display off.
+   =========================================================================== */
+async function setSleep(minutes) {
+  await chrome.alarms.clear('tvx-sleep');
+  await chrome.alarms.clear('tvx-sleep-warn');
+  if (!(minutes > 0)) return chrome.storage.local.set({ sleepAt: null });
+  const at = Date.now() + minutes * 60000;
+  await chrome.alarms.create('tvx-sleep', { when: at });
+  if (minutes > 1) await chrome.alarms.create('tvx-sleep-warn', { when: at - 60000 });
+  await chrome.storage.local.set({ sleepAt: at });
+}
+
+async function warnSleep() {
+  const tab = await activeTab();
+  if (tab && !isTVX(tab.url)) await toPage(tab, { t: 'osd', v: '💤  Sleeping in 1 minute', ms: 6000 });
+}
+
+async function goToSleep() {
+  await chrome.storage.local.set({ sleepAt: null });
+  const tabs = await chrome.tabs.query({});
+  await Promise.all(tabs.map((t) => toPage(t, { t: 'media', a: 'pause' })));
+  const tab = await activeTab();
+  const url = tvxUrl + '#sleep';
+  if (tab) await chrome.tabs.update(tab.id, { url }); else await chrome.tabs.create({ url });
+}
+
+// Chrome was restarted: an old timer or music tab doesn't exist any more.
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.clear('tvx-sleep').catch(quiet);
+  chrome.alarms.clear('tvx-sleep-warn').catch(quiet);
+  chrome.storage.local.set({ sleepAt: null, nowPlaying: null }).catch(quiet);
 });

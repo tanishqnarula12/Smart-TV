@@ -7,6 +7,8 @@
      - Clock: 12-hour / 24-hour
      - Screensaver: off, or after 2/5/10/15/30 minutes; "start now"
      - Skip ads when possible: the extension presses a site's own Skip button
+     - YouTube: its TV app or the website; sleep timer; "On this device" row;
+       clear Continue watching
      - Weather: on/off, °C/°F, city
      - Add an app: any website becomes a tile (type on the phone remote)
      - Your apps: remove apps you added
@@ -46,6 +48,14 @@
             <button type="button" class="row" data-nav data-action="clock"><span>Clock</span><b data-value="clock"></b></button>
             <button type="button" class="row" data-nav data-action="saver"><span>Screensaver</span><b data-value="saver"></b></button>
             <button type="button" class="row" data-nav data-action="saver-now"><span>Start screensaver now</span><b>›</b></button>
+          </div>
+
+          <h3 class="sheet-sub">Watching</h3>
+          <div class="sheet-group">
+            <button type="button" class="row" data-nav data-action="sleep"><span>Sleep timer</span><b data-value="sleep"></b></button>
+            <button type="button" class="row" data-nav data-action="tvapps"><span>YouTube</span><b data-value="tvapps"></b></button>
+            <button type="button" class="row" data-nav data-action="mediarow"><span>On this device (row)</span><b data-value="mediarow"></b></button>
+            <button type="button" class="row" data-nav data-action="clear-continue"><span>Clear Continue watching</span><b>›</b></button>
           </div>
 
           <h3 class="sheet-sub">Weather</h3>
@@ -88,6 +98,10 @@
         sheet.querySelector('[data-value="saver"]').textContent = m ? `After ${m} min` : 'Off';
         sheet.querySelector('[data-value="autoskip"]').textContent = tvx.prefs.autoSkip === false ? 'Off' : 'On';
         sheet.querySelector('[data-value="tvmode"]').textContent = tvx.prefs.tvMode === false ? 'Off' : 'On';
+        sheet.querySelector('[data-value="sleep"]').textContent = tvx.sleep ? tvx.sleep.label() : 'Off';
+        sheet.querySelector('[data-value="tvapps"]').textContent = tvx.prefs.tvApps === false ? 'Website'
+          : tvx.companion.available() ? 'TV app' : 'TV app (needs TVX Companion)';
+        sheet.querySelector('[data-value="mediarow"]').textContent = tvx.prefs.mediaRow === false ? 'Hidden' : 'Shown';
         sheet.querySelector('[data-value="weather"]').textContent = tvx.prefs.weatherOff ? 'Off' : 'On';
         sheet.querySelector('[data-value="units"]').textContent = tvx.prefs.weatherUnits === 'F' ? '°F' : '°C';
         const cityInput = sheet.querySelector('[name="city"]');
@@ -120,6 +134,7 @@
 
       gear.addEventListener('click', open);
       tvx.on('settings:open', open);
+      tvx.on('sleep:changed', () => { if (isOpen()) refresh(); });
       tvx.onBack(() => { if (isOpen()) { close(); return true; } return false; });
 
       function save(key, value) {
@@ -141,6 +156,10 @@
         }
         else if (action === 'autoskip') { save('autoSkip', tvx.prefs.autoSkip === false); publishAutoSkip(); refresh(); }
         else if (action === 'tvmode') { save('tvMode', tvx.prefs.tvMode === false); refresh(); }
+        else if (action === 'sleep') { if (tvx.sleep) tvx.sleep.next(); refresh(); }
+        else if (action === 'tvapps') { save('tvApps', tvx.prefs.tvApps === false); refresh(); }
+        else if (action === 'mediarow') { save('mediaRow', tvx.prefs.mediaRow === false); refresh(); }
+        else if (action === 'clear-continue') tvx.emit('continue:clear');
         else if (action === 'weather') { save('weatherOff', !tvx.prefs.weatherOff); refresh(); }
         else if (action === 'units') { save('weatherUnits', tvx.prefs.weatherUnits === 'F' ? 'C' : 'F'); refresh(); }
         else if (action === 'connect') { close(); setTimeout(() => tvx.emit('connect:open'), 300); }

@@ -101,6 +101,97 @@ svg {
   touch-action: manipulation;
 }
 
+/* ---------- Buttons / Touchpad switch, Send link ---------- */
+.modes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-top: 1rem;
+}
+.seg, .tp-modes {
+  display: inline-flex;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--ring);
+  box-shadow: inset 0 0 0 1px var(--ring-edge);
+}
+.seg-btn, .tp-mode {
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted);
+  touch-action: manipulation;
+  transition: background-color 160ms var(--ease), color 160ms var(--ease);
+}
+.seg-btn.is-on, .tp-mode.is-on { background: var(--btn-down); color: var(--text); }
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  background: var(--btn);
+  font-size: 0.88rem;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.link-btn svg { width: 1.1rem; height: 1.1rem; stroke-width: 2.2; }
+.link-btn:active { background: var(--btn-down); }
+
+/* ---------- Touchpad ---------- */
+.touchpad {
+  position: relative;
+  width: min(100%, 26rem);
+  height: min(calc(var(--pad) * 1.05), 52vh);
+  overflow: hidden;
+  border-radius: 1.6rem;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.04), transparent 65%),
+    var(--ring);
+  box-shadow: inset 0 0 0 1px var(--ring-edge), 0 1.5rem 3rem -1rem rgba(0, 0, 0, 0.8);
+  touch-action: none;
+}
+.tp-modes { position: absolute; top: 0.8rem; left: 50%; translate: -50% 0; z-index: 1; }
+.tp-hint {
+  position: absolute;
+  left: 1.2rem;
+  right: 1.2rem;
+  bottom: 1rem;
+  margin: 0;
+  font-size: 0.85rem;
+  text-align: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+/* A soft dot under the finger. */
+.tp-dot {
+  position: absolute;
+  top: -1.6rem;
+  left: -1.6rem;
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.28), transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.tp-dot.is-on { opacity: 1; transition-duration: 0s; }
+/* A tap: the pad flashes briefly. */
+.touchpad::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.07);
+  opacity: 0;
+  pointer-events: none;
+}
+.touchpad.is-tap::after { animation: tap 260ms ease-out; }
+@keyframes tap { from { opacity: 1; } to { opacity: 0; } }
+
 /* ---------- Search panel ---------- */
 .search {
   display: flex;

@@ -13,6 +13,8 @@
      "play Arijit Singh on Spotify"                       -> Spotify search
      "search weather tomorrow" / "google ..."             -> Google search
      "home" / "go back" / "settings" / "screensaver"
+     "sleep in 30 minutes" / "sleep timer one hour" / "cancel the sleep timer"
+     "continue watching"                                  -> that row
      anything else -> filters your apps, or searches Google if none match
    Add your own phrases to COMMANDS below.
    ========================================================================= */
@@ -44,7 +46,25 @@
 
       /* Each command: a pattern and what to do. The first match wins.
          `run` returns the message to show on screen. */
+      // "30", "thirty", "an", "half an" -> a number (minutes or hours, see sleepFor)
+      const WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty five': 45, sixty: 60, ninety: 90 };
+      function sleepFor(m) {
+        const n = /^half/.test(m[1]) ? 0.5 : /^\d+$/.test(m[1]) ? Number(m[1]) : WORDS[m[1]];
+        if (!n || !tvx.sleep) return 'Sorry, I didn’t catch how long';
+        const minutes = Math.min(600, Math.max(1, Math.round(/^h/.test(m[2]) ? n * 60 : n)));
+        tvx.sleep.set(minutes);
+        return `Sleeping in ${minutes} min`;
+      }
+
       const COMMANDS = [
+        [/^(cancel|stop|turn off|remove|clear)( the)? sleep( timer)?$|^sleep timer off$/, () => { tvx.sleep?.cancel(); return 'Sleep timer off'; }],
+        [/^(?:set )?(?:a |the )?sleep(?: timer)?(?: (?:in|for|after))? (half an?|\d+|[a-z]+(?: five)?) ?(minutes?|mins?|hours?|hrs?)$/, sleepFor],
+        [/^(show )?continue watching$/, () => {
+          const card = document.querySelector('[data-section="continue"]:not([hidden]) .card');
+          if (!card) return 'Nothing to continue yet';
+          tvx.focus(card);
+          return 'Continue watching';
+        }],
         [/^(go )?(to )?home( screen)?$/, () => { tvx.goHome(); return 'Home'; }],
         [/^(go )?back$/, () => { tvx.back(); return 'Back'; }],
         [/^(open )?settings$/, () => { tvx.emit('settings:open'); return 'Settings'; }],

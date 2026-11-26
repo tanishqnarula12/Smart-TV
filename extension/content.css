@@ -38,6 +38,41 @@
 
 html.tvx-no-cursor, html.tvx-no-cursor * { cursor: none !important; }
 
+/* The phone touchpad's mouse pointer: a white arrow with a dark edge. */
+#tvx-cursor {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  z-index: 2147483647 !important;
+  width: 30px !important;
+  height: 30px !important;
+  margin: 0 !important;
+  pointer-events: none !important;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 2l17 10.5-7.4 1.4 4.2 7.6-3 1.6-4.2-7.7L4 20.5z' fill='%23fff' stroke='%23000' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 0 0 / contain !important;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  opacity: 0;
+  transition: opacity 200ms ease;
+  will-change: transform;
+}
+#tvx-cursor.is-on { opacity: 1; }
+/* A click: a ring pulses out from the tip. */
+#tvx-cursor::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  opacity: 0;
+}
+#tvx-cursor.is-click::after { animation: tvx-click 380ms ease-out; }
+@keyframes tvx-click {
+  from { opacity: 0.9; transform: scale(0.4); }
+  to   { opacity: 0; transform: scale(1.4); }
+}
+
 /* Full screen video without the Fullscreen API: the player covers the window. */
 .tvx-fill {
   position: fixed !important;
@@ -63,5 +98,6 @@ html.tvx-filling, html.tvx-filling body { overflow: hidden !important; }
 html.tvx-ring-on :focus, html.tvx-ring-on :focus-visible { outline: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
-  #tvx-ring, #tvx-osd { transition: none !important; }
+  #tvx-ring, #tvx-osd, #tvx-cursor { transition: none !important; }
+  #tvx-cursor.is-click::after { animation: none !important; }
 }

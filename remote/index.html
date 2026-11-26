@@ -31,7 +31,19 @@
     </div>
   </header>
 
-  <!-- What the mic hears, shown while listening. -->
+  <!-- Buttons or touchpad, and "Send link" (open a link on the TV). -->
+  <div class="modes">
+    <div class="seg" role="radiogroup" aria-label="Remote style">
+      <button type="button" class="seg-btn" data-mode="buttons" role="radio">Buttons</button>
+      <button type="button" class="seg-btn" data-mode="touchpad" role="radio">Touchpad</button>
+    </div>
+    <button type="button" class="link-btn" id="send-btn">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>
+      Send link
+    </button>
+  </div>
+
+  <!-- What the mic hears, shown while listening (and other short messages). -->
   <p class="heard" id="heard" hidden></p>
 
   <!-- Search panel: streams what you type straight into the TV's search bar. -->
@@ -41,13 +53,30 @@
     <button type="button" class="search-close" id="search-close" aria-label="Close search">Done</button>
   </form>
 
+  <!-- Send link panel: paste a YouTube, Instagram or any web link; the TV opens it. -->
+  <form class="search" id="send" hidden autocomplete="off" novalidate>
+    <input id="send-input" type="url" inputmode="url" enterkeyhint="send" spellcheck="false"
+           autocapitalize="off" autocorrect="off" placeholder="Paste a link to open on the TV">
+    <button type="submit" class="search-close">Send</button>
+  </form>
+
   <main class="pad-wrap">
-    <div class="dpad" role="group" aria-label="Direction pad">
+    <div class="dpad" id="dpad" role="group" aria-label="Direction pad">
       <button class="dir dir--up"    data-key="ArrowUp"    data-repeat aria-label="Up"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
       <button class="dir dir--right" data-key="ArrowRight" data-repeat aria-label="Right"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
       <button class="dir dir--down"  data-key="ArrowDown"  data-repeat aria-label="Down"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
       <button class="dir dir--left"  data-key="ArrowLeft"  data-repeat aria-label="Left"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
       <button class="ok" data-key="Enter" aria-label="OK">OK</button>
+    </div>
+
+    <!-- Touchpad: "Swipe" sends arrows (tap = OK); "Mouse" moves a pointer inside apps. -->
+    <div class="touchpad" id="touchpad" hidden>
+      <div class="tp-modes" role="radiogroup" aria-label="Touchpad mode">
+        <button type="button" class="tp-mode" data-tp="swipe" role="radio">Swipe</button>
+        <button type="button" class="tp-mode" data-tp="mouse" role="radio">Mouse</button>
+      </div>
+      <p class="tp-hint" id="tp-hint"></p>
+      <i class="tp-dot" id="tp-dot" aria-hidden="true"></i>
     </div>
   </main>
 

@@ -4,7 +4,7 @@
 
 **Turn an old Chromebook into a smart TV, with your phone as the remote.**
 
-A 10-foot TV home screen, an instant phone remote over Wi-Fi, voice search, live weather, a screensaver and a Chrome extension that makes the remote work *inside* Netflix, YouTube and friends. Plain HTML, CSS and JavaScript plus one dependency-free Python server, built to stay smooth on a Celeron N3350 with 4 GB of RAM.
+A 10-foot TV home screen, an instant phone remote over Wi-Fi (buttons or touchpad), voice search, YouTube's real TV app, *Continue watching*, your own videos and music, "send to TV" from your phone, a sleep timer and a Chrome extension that makes the remote work *inside* Netflix, YouTube and friends. Plain HTML, CSS and JavaScript plus one dependency-free Python server, built to stay smooth on a Celeron N3350 with 4 GB of RAM.
 
 ![TVX home screen](docs/screenshots/home.png)
 
@@ -32,12 +32,19 @@ A 10-foot TV home screen, an instant phone remote over Wi-Fi, voice search, live
 |---|---|
 | 📺 **TV home screen** | App tiles with real logos, a spotlight that names the focused app, a background glow that takes on its colour, rolling-digit clock with live seconds, date and weather taking turns underneath. |
 | 📱 **Phone remote** | Open a web page on your phone (or scan the QR code on the TV): D-pad with hold-to-repeat, OK, Back, Home, voice, search, play/pause, ±10 s, full screen, volume. Installs to the home screen as an app. Median **~10 ms** from tap to the TV reacting on home Wi-Fi. |
+| 👆 **Touchpad mode** | Switch the remote from *Buttons* to *Touchpad*. **Swipe** moves focus (a long swipe moves several steps), tap is OK. **Mouse** moves a pointer on the TV, tap clicks, two fingers scroll: for the odd sign-in page or cookie banner. |
+| ▶️ **YouTube's TV app** | The YouTube tile opens `youtube.com/tv`, the same big-tile, remote-first interface Android TVs get, instead of the desktop site. Phone arrows, OK, Back, typing, voice search, ⏯ ⏪ ⏩ and volume all work in it, and its ads are skipped when YouTube allows. |
+| 📤 **Send to TV** | Tap *Send link* on the remote and paste a YouTube, Instagram or any web link, or (with the remote installed as an app) share it from any app's Share menu to *TVX Remote*. It opens on the TV; YouTube videos play full screen from the time in the link. |
+| ⏯️ **Continue watching** | A row of what you were watching, with thumbnails, the app, *"12 min left"* and a progress bar. OK picks it up where you stopped, full screen. Works for YouTube (website and TV app), Netflix, Prime Video and most sites. |
+| 💾 **On this device** | Your own videos and music from the Chromebook (Downloads, a USB drive, Linux files) in a row, with a full-screen player driven by the remote. Videos remember where you stopped; songs play on through the folder like an album. |
+| 🎵 **Now playing** | Press Home while Spotify or YouTube Music is playing and the music keeps going, like on a real TV. A *Now playing* card on the home screen shows the song; ⏯ on the phone pauses it, OK goes back to it. Starting a video pauses it. |
+| 💤 **Sleep timer** | *Settings → Sleep timer* (15–90 min) or say *"sleep in 30 minutes"*, even in the middle of a film. A minute's warning, then everything pauses and the screen goes black so ChromeOS can switch the display off. |
 | 🎙️ **Voice** | Tap the mic and talk: words appear on the TV as you speak, then run as a command. *"Open Netflix"*, *"lofi beats on YouTube"*, *"play Arijit Singh on Spotify"*, *"settings"*, *"home"*. Inside a video: *"pause"*, *"mute"*, *"skip"*. |
 | 🧭 **Remote inside apps** | The TVX Companion extension moves a white focus ring through any site, one stop per video card (not every link in it), like a real TV. OK opens, Back goes to the app's previous page, Home always returns to TVX. |
 | ⏭️ **Skip ads** | Like the YouTube app on Android TV: when a site shows its **Skip** button, OK (or ⏩) presses it, or TVX presses it for you as soon as it appears (*Settings → Skip ads when possible*). |
 | 🖥️ **Looks like a TV** | Whole Chrome window goes full screen (no tabs, address bar or shelf), no mouse cursor, no scrollbars, a short boot splash. |
 | 🌙 **Screensaver** | After a few idle minutes: a dark drifting clock with the weather, so nothing burns into the panel. Any button wakes it. |
-| ⚙️ **Settings** | Clock 12/24 h, screensaver timer, weather (°C/°F, city), TV mode, **add any website as an app tile** by typing its name on your phone. |
+| ⚙️ **Settings** | Clock 12/24 h, screensaver timer, weather (°C/°F, city), TV mode, sleep timer, YouTube TV app or website, **add any website as an app tile** by typing its name on your phone. |
 
 ## Screenshots
 
@@ -48,10 +55,14 @@ A 10-foot TV home screen, an instant phone remote over Wi-Fi, voice search, live
 | ![Live voice transcript on the TV](docs/screenshots/voice.png) | ![Settings side panel](docs/screenshots/settings.png) |
 | **Connect a phone (QR)** | **Screensaver** |
 | ![Scan the QR code to open the remote](docs/screenshots/connect.png) | ![Drifting ambient clock](docs/screenshots/screensaver.png) |
+| **Now playing** | **Continue watching & On this device** |
+| ![Music keeps playing; the card shows the song](docs/screenshots/nowplaying.png) | ![Continue watching row with progress bars, and the files on the Chromebook](docs/screenshots/rows.png) |
 
 <p align="center">
-  <img src="docs/screenshots/remote.png" width="300" alt="Phone remote"><br>
-  <em>The phone remote: D-pad, Back / Home / Voice / Search, playback and volume.</em>
+  <img src="docs/screenshots/remote.png" width="300" alt="Phone remote">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/touchpad.png" width="300" alt="Phone remote in touchpad mode"><br>
+  <em>The phone remote: buttons (D-pad, Back / Home / Voice / Search, playback, volume) or touchpad, and <b>Send link</b>.</em>
 </p>
 
 > Screenshots are taken in Chromium at 1600×900 with demo weather and a placeholder address (`192.168.1.20`).
@@ -83,8 +94,9 @@ flowchart LR
   tvx -- "ws://localhost:8000/ws?role=tv" --> server
   ext -- "ws://localhost:8000/ws?role=tv" --> server
   phone -- "Wi-Fi → ChromeOS port forward 8000<br/>ws://&lt;chromebook-ip&gt;:8000/ws?role=remote" --> server
-  ext -. "focus ring, OK, Back, play/pause" .-> apps
+  ext -. "focus ring, OK, Back, play/pause,<br/>Continue watching, Now playing" .-> apps
   tvx -. "launch" .-> apps
+  media["💾 Downloads / USB<br/>(shared with Linux)"] -- "/media (TV only)" --> server
 ```
 
 **The pieces of the puzzle:**
@@ -105,11 +117,15 @@ Tiny JSON over one WebSocket (`/ws`):
 | phone | `{"t":"text","v":"lofi"}` | Live text for the focused search/text box (whole value on every keystroke) |
 | phone | `{"t":"submit"}` | Enter on the phone keyboard |
 | phone | `{"t":"voice","s":"partial","v":"open net"}` | Voice: `listening` → `partial` … → `final` (or `cancel` / `error`) |
+| phone | `{"t":"open","url":"https://youtu.be/…"}` | *Send link* / Share menu: open this link on the TV |
+| phone | `{"t":"ptr","dx":4,"dy":-2}` · `{"t":"click"}` · `{"t":"scroll","dy":120}` | Touchpad *Mouse* mode: move the pointer, click, scroll |
 | server | `{"t":"tvs","n":1}` / `{"t":"remotes","n":1}` | How many TVs / phones are connected |
 | server | `{"t":"hello","remote":"http://…/remote"}` | The phone address, so the TV can show the QR code |
 | extension | `{"t":"hb"}` | Heartbeat that keeps Chrome's extension worker alive (not relayed) |
 
-HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), everything else is a static file.
+HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), `/media/index.json` and `/media/f/<id>` (your videos and music, with Range requests for seeking; **only answered for the TV itself**, i.e. requests from `localhost`, so other devices on the Wi-Fi get `403`), everything else is a static file.
+
+Between TVX and the extension (same tab, `window.postMessage`): TVX sends `{tvxCmd:{…}}` (`sleep`, `np`, `fillNext`, `clearContinue`), the extension's `bridge.js` answers with `{tvxData:{continue, nowPlaying, sleepAt}}` whenever they change.
 
 ## Setup
 
@@ -132,8 +148,12 @@ HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), everything else is a
 3. **Let the phone in:** ChromeOS *Settings → About ChromeOS → Developers → Linux development environment → Port forwarding → Add* `8000`, TCP, switched on.
 4. **Connect the phone:** scan the QR code on the TV (or open `http://<chromebook-wifi-ip>:8000/remote`). Keep it with Chrome ⋮ → *Add to Home screen*.
 5. **Install the TVX Companion extension** (remote inside apps, full-screen TV mode): `chrome://extensions` → *Developer mode* → *Load unpacked* → pick `Linux files/tvx/extension`. After updating the code, click its reload icon.
-6. **One-tap voice (optional):** Android Chrome only lets web pages use the microphone on secure addresses. On the phone open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, add `http://<chromebook-wifi-ip>:8000`, enable, relaunch. Without this, the Voice button falls back to your keyboard's mic, which works anywhere.
+6. **One-tap voice and the Share menu (optional):** Android Chrome only lets web pages use the microphone, and only installs them as real apps, on secure addresses. On the phone open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, add `http://<chromebook-wifi-ip>:8000`, enable, relaunch, then install the remote (*Install app*, or ⋮ → *Install app*). Without this, the Voice button falls back to your keyboard's mic, and *Send link* (paste a link) replaces the Share menu; both work anywhere.
 7. **Weather:** allow location once on the TV, or type a city in *Settings → Weather*.
+8. **Your videos and music (optional):** in the Chromebook's **Files** app, right-click **Downloads** (or a USB drive) → **Share with Linux**. Anything you put in *Linux files* shows up too. The *On this device* row shows a tip until there's something to play.
+9. **YouTube's TV app, first time:** the YouTube tile opens YouTube's TV interface. The first time, pick **Watch as guest**, or **Sign in with your phone** (scan the code with your phone, no typing). Prefer the website? *Settings → YouTube → Website*.
+
+After updating the code, click the reload icon on **TVX Companion** in `chrome://extensions` (it should say version 1.5.0).
 
 > 💡 Reserve the Chromebook's IP in your router (DHCP reservation) so the phone address never changes.
 
@@ -149,9 +169,21 @@ HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), everything else is a
 | Home | Home | Back to the TVX home screen from anywhere |
 | Search | `/` or just start typing | Search box: filters apps, or searches Google / YouTube |
 | Voice | | Speak a command (see below) |
-| ⏪ ⏯ ⏩ | | Play/pause and ±10 s on the video playing in an app; OK or ⏩ presses an ad's **Skip** button |
+| ⏪ ⏯ ⏩ | | Play/pause and ±10 s on the video playing in an app (or the TVX player); OK or ⏩ presses an ad's **Skip** button. On the home screen with music playing: pause/play the music |
 | 🔉 🔇 🔊 | | Volume of the video playing in an app |
 | ⛶ | | In an app: the video fills the whole screen (Back, ⛶ or Esc to exit). Elsewhere: toggle full-screen TV mode |
+| Touchpad → Swipe | | Swipe = arrows (a long swipe moves several steps), tap = OK |
+| Touchpad → Mouse | | Drag = pointer, tap = click, two fingers = scroll (inside apps) |
+| Send link | | Paste a link; it opens on the TV (YouTube videos full screen) |
+
+### Watching
+
+| | |
+|---|---|
+| **Continue watching** | Appears under your apps once you've watched something for 20 seconds. OK resumes it full screen (YouTube jumps to the exact second; Netflix, Prime and others remember the spot themselves). Videos watched to the end drop off. *Settings → Clear Continue watching* empties it. |
+| **On this device** | OK plays a file full screen. **OK/⏯** pause, **← →/⏪ ⏩** 10 s, **↑ ↓** show the progress bar, **Back** closes. Plays MP4, WebM, MP3, M4A, WAV, Ogg/Opus, FLAC (and MKV/MOV when Chrome supports what's inside). |
+| **Now playing** | Home from music (sound playing, no video on screen) keeps it playing next to TVX. The card at the top right shows the song; OK on it goes back to the app. Home from paused music closes it as before. |
+| **Sleep timer** | *Settings → Sleep timer*: each press goes Off → 15 → 30 → 45 → 60 → 90 min. A *Sleep · 25 min* pill sits under the clock. When time is up, everything pauses and the TV shows *Good night*, then black; any button wakes it. |
 
 ### Voice commands
 
@@ -163,6 +195,8 @@ HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), everything else is a
 | "Play Arijit Singh on Spotify" | Spotify search |
 | "Search weather tomorrow" / anything else | Google search (or matching apps) |
 | "Home", "go back", "settings", "connect phone", "screensaver" | Navigation |
+| "Continue watching" | Jumps to that row |
+| "Sleep in 30 minutes", "set a sleep timer for an hour", "cancel the sleep timer" | Sleep timer (works inside apps too, without leaving the video) |
 | In a video: "pause", "play", "mute", "volume up", "skip", "rewind" | Controls the player |
 
 ## Under the hood
@@ -172,7 +206,8 @@ HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), everything else is a
 - **Animations only touch `transform`/`translate`/`scale` and `opacity`**, the properties the GPU composites without re-laying out the page. No `backdrop-filter`, no animated shadows (glows live on a pseudo-element that only fades), no blur.
 - **Rolling clock digits:** every character has its own slot; only the slots that change animate (Web Animations API, 420 ms). Seconds tick live; the timer stops while the tab is hidden.
 - **Ambient glow** follows the focused app's colour by painting a hidden layer and cross-fading it, so a colour change never repaints anything visible.
-- **No framework, no bundler.** The core is one ~850-line `app.js`; features are separate modules that only use the public `window.TVX` API, so each can be deleted on its own.
+- **No framework, no bundler.** The core is one ~970-line `app.js`; features are separate modules that only use the public `window.TVX` API, so each can be deleted on its own.
+- **New rows cost nothing while you're elsewhere:** *Continue watching* is drawn from a copy kept in the browser (no wait when TVX opens), thumbnails are YouTube's small 320×180 ones loaded lazily, and *On this device* has no thumbnails to generate (there's no ffmpeg on the Chromebook; cards use an icon).
 
 ### Spatial navigation (TV-style focus)
 
@@ -201,6 +236,27 @@ Inside other sites the extension uses the same algorithm with two extra rules th
 - **Skip ads:** watches the player for the site's own Skip button (twice a second, only while a video is on screen) and presses it, or shows *"Ad · press OK to skip"*. It reports *Ad skipped* only if the button actually went away, and never seeks through an ad the site doesn't let you skip. Voice phrases it can't handle in the page ("open Netflix") are handed to TVX as `#voice=…`.
 - TV mode: makes the **window** full screen (stays on across page loads, unlike the page Fullscreen API), hides the cursor while the remote is in use and hides the site's own focus outline so there's only one ring.
 
+### YouTube's TV app on a Chromebook
+
+YouTube only serves `youtube.com/tv` (internally *Leanback*, the interface smart TVs and consoles run) to devices that say they are a TV; desktop Chrome gets a 5 KB page instead of the 200 KB app. The extension makes Chrome introduce itself as a Samsung smart TV **only on that page**: a static `declarativeNetRequest` rule sets the `User-Agent` of the `youtube.com/tv` page request (and drops Chrome's `Sec-CH-UA` hints), a session rule scoped to that one tab covers the app's other requests and is removed as soon as the tab leaves `/tv`, and `tv-ua.js` runs in the page before YouTube's scripts to report the same identity to JavaScript. Every other site, and regular YouTube in any tab, sees normal Chrome.
+
+The TV app drives itself with arrow keys, Enter and Escape, so inside it the extension draws no ring and passes the phone's keys on as key presses. Typing on the phone opens `#/search?q=…`, and Enter on the phone moves focus from YouTube's on-screen keyboard down to the first result. Its ads have their own Skip button, which YouTube focuses when skipping is allowed and which only reacts to Enter (a click does nothing), so that's how TVX presses it. Back on YouTube's home screen returns to TVX.
+
+### Send to TV, Continue watching, Now playing
+
+- **Links:** the phone extracts the first `http(s)` address from whatever was pasted or shared (*"Watch this! https://…"*), and the extension opens it in the current tab; `javascript:` and other schemes are refused. YouTube video links (`youtu.be/…`, `watch?v=`, `live/`, with `t=1m30s`-style start times) become `youtube.com/watch?v=…&t=…`, because the TV app redirects any link to a specific video to its home screen. The tab is marked so that, once the video plays, it fills the screen. The remote's manifest declares a `share_target`, so an installed remote appears in Android's Share menu; a link shared before the TV is connected is sent as soon as it is.
+- **Continue watching** (`watch.js`): every 5 s, if the biggest video on the page is playing, longer than 2 minutes and covers at least a fifth of the screen (so muted hover previews and trailers don't count), it notes the position; after 20 s of watching it saves every 15 s, and again on pause, tab switch or leaving the page. YouTube titles come from YouTube's oEmbed endpoint (the page title lags behind when YouTube switches videos, and the TV app's title is always *"YouTube on TV"*); ads are skipped over (the website's `.ad-showing`, the TV app's ad bar). The newest 12 are kept in `chrome.storage`; a video watched to the last 30 s or 95 % drops off.
+- **Now playing:** on Home, the extension asks the page whether it's playing sound with no big video on screen (`chrome.tabs` reports *audible*). If so, the tab stays, TVX opens next to it, and the song comes from the page's Media Session metadata. ⏯ from TVX toggles the page's media element or, for players that keep theirs out of the page (Spotify), presses their own Play/Pause button. A video starting with sound in another tab pauses it, and at most one music tab is kept.
+- **Sleep timer:** `chrome.alarms` in the extension, so it keeps counting while you watch something; at the end every tab's media is paused and TVX opens on `#sleep` (a black screen). Without the extension it only runs while TVX is on screen.
+
+### On this device
+
+`server.py` looks for video and music files in the Linux home folder (`~`, `~/Videos`, `~/Music`, …), `/mnt/chromeos/MyFiles` (ChromeOS folders shared with Linux) and each USB drive under `/mnt/chromeos/removable`, skipping hidden and developer folders, at most 4 levels deep and 3000 folders per drive; the newest 400 are listed. Each file gets a short id (a hash of its path), and only ids from that list can be played, so no other path on the Chromebook can be requested. Files are streamed in 256 KB chunks with `Range` support (seeking, and Chrome reading an MP4's index from the end) and never loaded into memory whole. Both routes only answer requests from `localhost`: the TV's own Chrome reaches the container as `127.0.0.1`, while phones on the Wi-Fi come in through ChromeOS port forwarding and get `403`. Add more folders with `python3 server.py --media /path/to/folder`.
+
+### Touchpad
+
+Swipe mode turns every 56 px of finger travel into one arrow press, so a long swipe moves several steps and a short flick (24 px+) still counts once; a tap under 300 ms and 12 px is OK. Mouse mode adds up finger movement with acceleration (slow drags stay precise) and sends it at most every 30 ms, holding it back (still adding up) while the connection is busy, so the pointer never lags behind a backlog. Inside apps the extension draws the pointer and, on a tap, sends the element under it `pointerdown`/`mousedown`/`mouseup`/`click` and focuses it, so the phone keyboard then types into a text box you clicked; two fingers scroll the scrollable box under the pointer, else the page.
+
 ### TV details that matter
 
 - **Back never leaves the home screen:** TVX keeps one extra history entry; the browser/Chromebook Back key lands below it, TVX runs its own Back step and restores the entry (added after the first interaction, because Chrome skips entries pushed without one).
@@ -210,7 +266,16 @@ Inside other sites the extension uses the same algorithm with two extra rules th
 
 ### How it was tested
 
-Everything was driven end to end in real Chromium with Playwright: an emulated Android phone, the TV page and the unpacked extension talking through the real server on the Chromebook. That covered navigation, search, launching and Back, the remote (latency, hold-to-repeat, typing), voice commands (with a simulated speech engine), settings, custom apps, screensaver, weather (stubbed API), QR, PWA and TV mode. A DevTools connection to the extension's worker confirmed that it logs zero errors through a server restart and a 25 s outage. In-app navigation was tested on stand-in pages shaped like YouTube and Netflix, not the live sites. The test scripts aren't part of this repo yet.
+Everything was driven end to end in real Chromium with Playwright: an emulated Android phone, the TV page and the unpacked extension talking through the real server on the Chromebook. That covered navigation, search, launching and Back, the remote (latency, hold-to-repeat, typing), voice commands (with a simulated speech engine), settings, custom apps, screensaver, weather (stubbed API), QR, PWA and TV mode. A DevTools connection to the extension's worker confirmed that it logs zero errors through a server restart and a 25 s outage. In-app navigation was tested on stand-in pages shaped like YouTube and Netflix, not the live sites.
+
+The second round of features was tested the same way, in four suites:
+
+- **Phone remote:** swipes (a long swipe = 2 presses, a flick = 1, a tap = OK), Mouse moves and clicks, the mode being remembered, *Send link* (with `https://` added to `youtu.be/…`, text that isn't a link refused) and the Share menu (`?text=Watch this! https://…` → just the link), including a link shared before the TV connected.
+- **TV + extension:** links from the phone (YouTube → watch page from the right second, full screen; `javascript:` refused), Continue watching (remembered after 20 s with the oEmbed title, shown as a row with progress, resumed at the right second, cleared from Settings), the touchpad pointer (moves, clicks a button, focuses a text box the phone then types into, scrolls), the sleep timer (by voice inside a video without leaving it, the 1-minute warning, the black screen, waking, Settings steps, the pill, cancelling by voice), *On this device* (listed newest first, songs and a video play, the next song in the folder follows, ⏯/Back/Home, no screensaver while playing) and the YouTube tile and voice search opening the TV app.
+- **Now playing:** music keeps playing after Home in its own tab, the card shows title/artist/app, ⏯ from the home screen pauses and plays it, a video starting pauses it, OK returns to it, and Home from paused music closes it, leaving one tab.
+- **The real YouTube TV app** (live site, extension only): it's served the TV app, phone arrows and OK work through its first-run screen, phone typing and Enter search it and land on the first result, the video plays after its ads were skipped automatically, ⏯ ⏩ 🔉 work, Continue watching records it with the real title, Back walks back to TVX, and the TV identity is dropped when the tab leaves.
+
+The server's media routes were also checked on the Chromebook itself: answered for the TV, `403` from another device on the Wi-Fi. The test scripts aren't part of this repo yet.
 
 ## Customising
 
@@ -223,9 +288,18 @@ Everything was driven end to end in real Chromium with Playwright: an emulated A
 
 `logo: 'icons/name.svg'` shows a white SVG logo instead of the text `badge`.
 
-**Add a row:** push a section to `SECTIONS` (`type: 'apps'`), or register a new kind with `TVX.registerSection('media', renderFn)`.
+**Add a row:** push a section to `SECTIONS` (`type: 'apps'`), or create one from a module, like *Continue watching* does:
 
-**Write a module:** a file in `modules/` that calls `TVX.registerModule({ id, init(tvx) { … } })`, loaded after `app.js`. Useful hooks: `tvx.on('focus' | 'launch' | 'remote' | 'minute' | 'weather' | 'settings-changed', fn)`, `tvx.onBack(fn)`, `tvx.interceptKey(fn)`, `tvx.toast(text)`, `tvx.launch(url)`, `tvx.webSearch(engine, q)`, `tvx.prefs` / `tvx.savePrefs()`.
+```js
+const row = TVX.makeShelf({ id: 'mine', title: 'My row', order: 30 });   // below Apps (0), Continue (10), On this device (20)
+row.setItems([{ id: 'x1', name: 'Title', url: 'https://…', media: true, image: 'https://…/thumb.jpg', meta: 'Site · 12 min left', progress: 0.4 }]);
+```
+
+Items with `media: true` become picture cards; give one `action(item)` to run code instead of opening `url`.
+
+**Write a module:** a file in `modules/` that calls `TVX.registerModule({ id, init(tvx) { … } })`, loaded after `app.js`. Useful hooks: `tvx.on('focus' | 'launch' | 'remote' | 'minute' | 'weather' | 'settings-changed' | 'companion', fn)`, `tvx.onBack(fn)`, `tvx.interceptKey(fn)`, `tvx.toast(text)`, `tvx.launch(url)`, `tvx.webSearch(engine, q)`, `tvx.prefs` / `tvx.savePrefs()`, `tvx.companion.send(cmd)` (talk to the extension).
+
+**More media folders:** `python3 server.py --media /path/to/folder` (repeatable), or add them to `MEDIA_DIRS` in `server.py`.
 
 ## Project structure
 
@@ -234,15 +308,25 @@ Everything was driven end to end in real Chromium with Playwright: an emulated A
 ├── style.css               10-foot dark theme; one font-size line scales the whole UI
 ├── app.js                  core: config, render, clock, search, spatial nav, launch, remote receiver
 ├── modules/
-│   ├── settings.js         side panel: TV mode, clock, screensaver, weather, add/remove apps
+│   ├── settings.js         side panel: TV mode, clock, screensaver, sleep timer, YouTube, weather, add/remove apps
 │   ├── weather.js          Open-Meteo weather, date/weather line
 │   ├── screensaver.js      ambient drifting clock
+│   ├── sleep.js            sleep timer, pill under the clock, black "Good night" screen
 │   ├── voice.js            voice panel + command parser
 │   ├── connect.js          QR code card and panel
-│   └── tvmode.js           full screen, hidden cursor
-├── remote/                 phone remote (index.html, remote.css, remote.js, manifest)
-├── extension/              TVX Companion (Manifest V3): background.js, content.js, content.css
-├── server.py               static files + WebSocket relay, standard library only
+│   ├── tvmode.js           full screen, hidden cursor
+│   ├── continue.js         Continue watching row
+│   ├── media.js            On this device row + full-screen player
+│   └── nowplaying.js       Now playing card for music left playing
+├── remote/                 phone remote: buttons/touchpad, Send link, share target (index.html, remote.css, remote.js, manifest)
+├── extension/              TVX Companion (Manifest V3)
+│   ├── background.js       remote relay, Home/Back, Send to TV, Now playing, sleep timer, YouTube TV rules
+│   ├── content.js          in-app remote: focus ring, video, ads, touchpad pointer, YouTube TV keys
+│   ├── watch.js            Continue watching recorder
+│   ├── bridge.js           talks to the TVX page
+│   ├── tv-ua.js, rules.json   YouTube's TV app (TV identity on youtube.com/tv only)
+│   └── content.css         ring, on-screen labels, pointer
+├── server.py               static files + WebSocket relay + media streaming, standard library only
 ├── deploy.sh               rsync to the Chromebook + (re)start (+ --autostart)
 ├── sw.js, manifest.webmanifest   PWA
 ├── icons/                  app logos (white SVG) and app icons
@@ -256,7 +340,12 @@ Everything was driven end to end in real Chromium with Playwright: an emulated A
 - **The Chromebook's own Back key inside apps** is Chrome's Back button, so it can still skip pages you opened with the remote; use the phone's Back there.
 - **Volume** buttons change the playing video's volume, not the Chromebook's system volume (web pages and extensions can't reach it).
 - **In-app navigation is generic.** It's tuned for YouTube's and Netflix's card layouts and works on most sites, but some players have their own controls; Netflix seeking goes through its own keyboard shortcuts.
-- **YouTube is the desktop site.** YouTube's TV interface (`youtube.com/tv`) would feel even more native; not done yet.
+- **YouTube's TV app relies on YouTube treating Chrome as a TV.** It works today; if YouTube changes how it recognises TVs, switch to *Settings → YouTube → Website*. It also won't open a link to one specific video, so videos sent from the phone and *Continue watching* open on regular YouTube (full screen) instead. In the TV app, *Continue watching* knows the video but resumes it on regular YouTube too.
+- **Casting from the YouTube phone app** (*Watch on TV*) isn't set up; YouTube's TV app has *Settings → Link with TV code* for that, untested here. *Send link* works for any app's links.
+- **The Share menu needs the remote installed as an app**, which Android Chrome only does on a secure address (the flag in Setup step 6). *Send link* (paste) always works.
+- **Continue watching** only knows what's watched in this Chrome with the extension; Netflix and others show the title without a picture (they don't publish one in the page) and resume from their own saved position.
+- **On this device has no thumbnails** and can only play what Chrome can decode (MP4/H.264, WebM, MP3, AAC, Opus, FLAC, WAV; not AVI, WMV or most MKVs with AC3/DTS sound).
+- **Sleep turns the screen black, not the TV off.** ChromeOS switches the display off after its own idle time (*Settings → Device → Power*), and most TVs then go to standby when the signal stops.
 - The server needs the Chromebook's Linux to be running (open the Terminal once after a reboot if Linux doesn't start on its own).
 - One-tap voice needs the one-time Chrome flag on the phone (see Setup); keyboard dictation works without it.
 

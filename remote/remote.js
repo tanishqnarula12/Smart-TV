@@ -4,11 +4,18 @@
    1. Connection   WebSocket to server.py with automatic reconnect
    2. Buttons      instant pointerdown presses, hold-to-repeat, haptics
    3. Search       streams typed text to the TV's search bar
+   4. Voice        5. Install as an app
+   6. Touchpad     swipe for arrows, or a mouse pointer inside apps
+   7. Send to TV   "Send link", and the phone's Share menu (installed app)
 
    Messages sent (tiny JSON):
      {"t":"key","k":"ArrowUp"}   a button press
      {"t":"text","v":"lofi"}     the whole search text, sent on every keystroke
      {"t":"submit"}              Enter on the phone keyboard
+     {"t":"open","url":"…"}      open this link on the TV
+     {"t":"ptr","dx":4,"dy":-2}  touchpad mouse: move the pointer (pixels)
+     {"t":"click"}               touchpad mouse: tap
+     {"t":"scroll","dy":120}     touchpad mouse: two-finger scroll
    ========================================================================= */
 (() => {
   'use strict';
@@ -51,7 +58,7 @@
     ws.onmessage = (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
-      if (msg.t === 'tvs') { tvCount = msg.n | 0; refreshStatus(); }
+      if (msg.t === 'tvs') { tvCount = msg.n | 0; refreshStatus(); sendPendingLink(); }
     };
     ws.onclose = () => {
       refreshStatus();
@@ -146,6 +153,7 @@
   function openSearch() {
     searchInput.value = '';
     searchForm.hidden = false;
+    $('#send').hidden = true;
   }
 
   function closeSearch() {
@@ -285,6 +293,233 @@
   if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+
+  /* -----------------------------------------------------------------------
+     6. Touchpad
+     "Swipe": swipe for the arrow keys (a long swipe moves several steps,
+     like a TV remote's touch surface), tap for OK.
+     "Mouse": drag to move a pointer on the TV, tap to click, two fingers
+     to scroll. For pages that need a mouse (sign-in, cookie banners);
+     it works inside apps, not on the TVX home screen.
+     ----------------------------------------------------------------------- */
+  const SWIPE_STEP = 56;           // px of finger travel per arrow press
+  const TAP_MOVE = 12;             // px; less than this is a tap
+  const TAP_MS = 300;
+  const SEND_EVERY_MS = 30;        // pointer updates ~33 times a second
+  const pad = $('#touchpad');
+  const dpad = $('#dpad');
+  const dot = $('#tp-dot');
+  const tpHint = $('#tp-hint');
+  const HINTS = {
+    swipe: 'Swipe to move · tap for OK',
+    mouse: 'Drag to move the pointer · tap to click · two fingers to scroll. Works inside apps.',
+  };
+  let mode = localStorage.getItem('tvx-remote-mode') === 'touchpad' ? 'touchpad' : 'buttons';
+  let tpMode = localStorage.getItem('tvx-touchpad-mode') === 'mouse' ? 'mouse' : 'swipe';
+
+  function setMode(m) {
+    mode = m;
+    localStorage.setItem('tvx-remote-mode', m);
+    for (const b of document.querySelectorAll('[data-mode]')) {
+      b.classList.toggle('is-on', b.dataset.mode === m);
+      b.setAttribute('aria-checked', String(b.dataset.mode === m));
+    }
+    dpad.hidden = m !== 'buttons';
+    pad.hidden = m !== 'touchpad';
+  }
+  function setTpMode(m) {
+    tpMode = m;
+    localStorage.setItem('tvx-touchpad-mode', m);
+    for (const b of document.querySelectorAll('[data-tp]')) {
+      b.classList.toggle('is-on', b.dataset.tp === m);
+      b.setAttribute('aria-checked', String(b.dataset.tp === m));
+    }
+    pad.dataset.mode = m;
+    tpHint.textContent = HINTS[m];
+  }
+  for (const b of document.querySelectorAll('[data-mode]')) b.addEventListener('click', () => { haptic(); setMode(b.dataset.mode); });
+  for (const b of document.querySelectorAll('[data-tp]')) {
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());   // not a touch on the pad itself
+    b.addEventListener('click', () => { haptic(); setTpMode(b.dataset.tp); });
+  }
+  setMode(mode);
+  setTpMode(tpMode);
+
+  const touches = new Map();      // pointerId -> {x, y}
+  let gesture = null;             // the current one-finger (or two-finger) gesture
+  let accX = 0, accY = 0, accScroll = 0, flushTimer = 0;
+
+  function showDot(x, y) {
+    const r = pad.getBoundingClientRect();
+    dot.style.transform = `translate(${x - r.left}px, ${y - r.top}px)`;
+    dot.classList.add('is-on');
+  }
+
+  // Pointer moves are added up and sent at most every 30 ms. A slow network
+  // never queues them up: they wait here (still added up) until it catches up.
+  function flushMouse() {
+    flushTimer = 0;
+    const dx = Math.round(accX), dy = Math.round(accY), sy = Math.round(accScroll);
+    if (dx || dy) { if (send({ t: 'ptr', dx, dy }, true)) { accX -= dx; accY -= dy; } }
+    if (sy) { if (send({ t: 'scroll', dy: sy }, true)) accScroll -= sy; }
+    if (Math.round(accX) || Math.round(accY) || Math.round(accScroll)) flushTimer = setTimeout(flushMouse, SEND_EVERY_MS);
+  }
+  const queueMouse = () => { if (!flushTimer) flushTimer = setTimeout(flushMouse, SEND_EVERY_MS); };
+
+  pad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { pad.setPointerCapture(e.pointerId); } catch {}
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 1) {
+      gesture = { id: e.pointerId, x0: e.clientX, y0: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now(), lastT: performance.now(), moved: false, steps: 0, two: false };
+      showDot(e.clientX, e.clientY);
+    } else if (gesture) {
+      gesture.two = true;            // a second finger: scrolling, not a tap
+    }
+  });
+
+  pad.addEventListener('pointermove', (e) => {
+    const prev = touches.get(e.pointerId);
+    if (!prev || !gesture) return;
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (Math.hypot(e.clientX - gesture.x0, e.clientY - gesture.y0) > TAP_MOVE) gesture.moved = true;
+
+    if (tpMode === 'mouse') {
+      if (gesture.two) {
+        accScroll += (-dy / touches.size) * 3;          // natural scrolling: fingers up, page down
+      } else if (e.pointerId === gesture.id) {
+        // Faster finger, further pointer: slow drags stay precise.
+        const now = performance.now();
+        const speed = Math.hypot(dx, dy) / Math.max(1, now - gesture.lastT);   // px per ms
+        gesture.lastT = now;
+        const gain = 1.4 + Math.min(2.6, speed * 1.6);
+        accX += dx * gain;
+        accY += dy * gain;
+        showDot(e.clientX, e.clientY);
+      }
+      queueMouse();
+      return;
+    }
+
+    // Swipe: every SWIPE_STEP of travel in one direction is one arrow press.
+    if (e.pointerId !== gesture.id) return;
+    showDot(e.clientX, e.clientY);
+    const tx = e.clientX - gesture.sx, ty = e.clientY - gesture.sy;
+    if (Math.max(Math.abs(tx), Math.abs(ty)) < SWIPE_STEP) return;
+    const key = Math.abs(tx) > Math.abs(ty) ? (tx > 0 ? 'ArrowRight' : 'ArrowLeft') : (ty > 0 ? 'ArrowDown' : 'ArrowUp');
+    pressKey(key, gesture.steps > 0);
+    haptic();
+    gesture.steps++;
+    gesture.sx = e.clientX;
+    gesture.sy = e.clientY;
+  });
+
+  function endTouch(e) {
+    if (!touches.delete(e.pointerId) || !gesture) return;
+    if (touches.size > 0) return;                       // wait for the last finger
+    const g = gesture;
+    gesture = null;
+    dot.classList.remove('is-on');
+    const quick = performance.now() - g.t0 < TAP_MS;
+    if (!g.moved && !g.two && quick && e.type === 'pointerup') {
+      haptic();
+      if (tpMode === 'mouse') send({ t: 'click' }); else pressKey('Enter');
+      pad.classList.remove('is-tap');
+      void pad.offsetWidth;
+      pad.classList.add('is-tap');
+      return;
+    }
+    // A short flick (less than one step) still counts as one press.
+    if (tpMode === 'swipe' && g.steps === 0 && e.type === 'pointerup') {
+      const tx = e.clientX - g.x0, ty = e.clientY - g.y0;
+      if (Math.max(Math.abs(tx), Math.abs(ty)) >= 24) {
+        pressKey(Math.abs(tx) > Math.abs(ty) ? (tx > 0 ? 'ArrowRight' : 'ArrowLeft') : (ty > 0 ? 'ArrowDown' : 'ArrowUp'));
+        haptic();
+      }
+    }
+  }
+  pad.addEventListener('pointerup', endTouch);
+  pad.addEventListener('pointercancel', endTouch);
+  pad.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  /* -----------------------------------------------------------------------
+     7. Send to TV
+     "Send link" opens a box: paste any link (YouTube, Instagram, a web
+     page) and the TV opens it. YouTube videos play full screen.
+     Installed as an app, the remote also appears in the phone's Share
+     menu: share a link to "TVX Remote" and it opens on the TV.
+     ----------------------------------------------------------------------- */
+  const sendForm = $('#send');
+  const sendInput = $('#send-input');
+  let pendingLink = '';
+  let pendingTimer = 0;
+
+  // The first web address in a piece of text ("Watch this! https://youtu.be/…").
+  function findLink(text) {
+    const s = String(text || '').trim();
+    const m = s.match(/https?:\/\/[^\s<>"']+/i);
+    if (m) return m[0].replace(/[).,!?]+$/, '');
+    if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(s)) return 'https://' + s;   // "youtu.be/abc", "example.com"
+    return '';
+  }
+
+  function sendLink(url) {
+    if (tvCount > 0 && send({ t: 'open', url })) {
+      haptic();
+      showHeard('Opening on the TV ✓', true);
+      setTimeout(() => showHeard(''), 2500);
+      return true;
+    }
+    return false;
+  }
+
+  // Shared or pasted while the TV wasn't connected yet: send it as soon as it is.
+  function sendPendingLink() {
+    if (!pendingLink || !sendLink(pendingLink)) return;
+    pendingLink = '';
+    clearTimeout(pendingTimer);
+  }
+  function queueLink(url) {
+    pendingLink = url;
+    showHeard('Sending to the TV…', true);
+    sendPendingLink();
+    clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => {
+      if (pendingLink) showHeard('The TV isn’t connected. Open TVX on the TV and the link will open.', true);
+    }, 8000);
+  }
+
+  $('#send-btn').addEventListener('click', async () => {
+    haptic();
+    if (!sendForm.hidden) { sendForm.hidden = true; return; }
+    searchForm.hidden = true;
+    sendForm.hidden = false;
+    sendInput.value = '';
+    sendInput.focus();
+    // On a secure address, offer what's on the clipboard straight away.
+    if (navigator.clipboard && navigator.clipboard.readText && window.isSecureContext) {
+      try { const clip = findLink(await navigator.clipboard.readText()); if (clip && !sendInput.value) sendInput.value = clip; } catch {}
+    }
+  });
+  sendForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const url = findLink(sendInput.value);
+    if (!url) { showHeard('That doesn’t look like a link. Copy one from YouTube, Instagram or a web page.', true); return; }
+    sendInput.blur();
+    sendForm.hidden = true;
+    queueLink(url);
+  });
+
+  // Opened from the phone's Share menu (manifest share_target): /remote/?url=…&text=…
+  (() => {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('url') && !q.has('text') && !q.has('title')) return;
+    const url = findLink(q.get('url')) || findLink(q.get('text')) || findLink(q.get('title'));
+    history.replaceState(null, '', location.pathname);
+    if (url) queueLink(url);
+    else showHeard('There was no link in what you shared.', true);
+  })();
 
   connect();
 })();

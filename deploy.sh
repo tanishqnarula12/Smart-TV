@@ -19,7 +19,7 @@ VERSION=$(date +%s)
 
 # Sync files (deploy.sh itself stays on the Mac).
 rsync -az --delete \
-  --exclude '.DS_Store' --exclude '.git' --exclude 'deploy.sh' --exclude '.server.log' --exclude '__pycache__' \
+  --exclude '.DS_Store' --exclude '.git' --exclude 'deploy.sh' --exclude '.server.log' --exclude '__pycache__' --exclude '_metadata' \
   ./ tvx:~/tvx/
 
 # Stamp the CSS/JS links with this deploy's version, so the TV and phone never

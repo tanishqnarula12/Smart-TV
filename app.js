@@ -28,10 +28,11 @@
     launchDelayMs: 220,       // length of the launch animation before navigating
   };
 
-  /* Each engine's search URL; the query is URL-encoded and added to the end. */
+  /* Each engine's search URL; the query is URL-encoded and added to the end.
+     tvUrl is used instead when YouTube's TV app is on (see YOUTUBE_TV below). */
   const SEARCH_ENGINES = [
     { id: 'google',  name: 'Google',  url: 'https://www.google.com/search?q=' },
-    { id: 'youtube', name: 'YouTube', url: 'https://www.youtube.com/results?search_query=' },
+    { id: 'youtube', name: 'YouTube', url: 'https://www.youtube.com/results?search_query=', tvUrl: 'https://www.youtube.com/tv#/search?q=' },
   ];
 
   /* ---- Apps -------------------------------------------------------------
@@ -44,10 +45,12 @@
        badge  text shown instead when there's no logo: a few letters or a wordmark
        desc   one line shown under the app name in the spotlight when it's focused
        tags   optional extra words the search box should match
+       tvUrl  optional TV version of the site, used when TV apps are on (Settings)
      To REMOVE an app, delete its line. To REORDER, move the lines.
   ------------------------------------------------------------------------ */
   const APPS = [
-    { id: 'youtube',   name: 'YouTube',         url: 'https://www.youtube.com',          color: '#e62117', logo: 'icons/youtube.svg', desc: 'Videos, music and live streams', tags: ['video'] },
+    { id: 'youtube',   name: 'YouTube',         url: 'https://www.youtube.com',          color: '#e62117', logo: 'icons/youtube.svg', desc: 'Videos, music and live streams', tags: ['video'],
+      tvUrl: 'https://www.youtube.com/tv', tvDesc: 'YouTube’s TV app, made for the remote' },
     { id: 'netflix',   name: 'Netflix',         url: 'https://www.netflix.com',          color: '#b20710', logo: 'icons/netflix.svg', desc: 'Movies, series and Netflix originals', tags: ['movies', 'series'] },
     { id: 'prime',     name: 'Prime Video',     url: 'https://www.primevideo.com',       color: '#0f79d0', badge: 'prime video',      desc: 'Movies, series and Amazon Originals', tags: ['amazon', 'movies'] },
     { id: 'hotstar',   name: 'JioHotstar',      url: 'https://www.hotstar.com',          color: '#1b3f9c', badge: 'JioHotstar',       desc: 'Cricket, sports, movies and shows', tags: ['cricket', 'sports', 'disney'] },
@@ -78,9 +81,10 @@
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage full or blocked */ }
   }
 
+  /* Rows added by modules (Continue watching, On this device) use
+     TVX.makeShelf() and sit below these, ordered by `order`. */
   const SECTIONS = [
-    { id: 'apps', title: 'Apps', type: 'apps', items: APPS },
-    // { id: 'media', title: 'On this device', type: 'media', source: 'media/index.json' },
+    { id: 'apps', title: 'Apps', type: 'apps', items: APPS, order: 0 },
   ];
 
   /* =======================================================================
@@ -99,6 +103,32 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  /* ---- TVX Companion (the Chrome extension) ------------------------------
+     Its bridge script marks <html data-tvx-companion="1"> and talks to this
+     page with window messages:
+       page -> extension  {tvxCmd: {...}}    e.g. {sleep: 30}, {np: 'toggle'}
+       extension -> page  {tvxData: {...}}   continue, nowPlaying, sleepAt
+     Modules listen with TVX.on('companion', data). */
+  const hasCompanion = () => document.documentElement.dataset.tvxCompanion === '1';
+  const companion = {
+    data: {},
+    available: hasCompanion,
+    send(cmd) {
+      if (!hasCompanion()) return false;
+      postMessage({ tvxCmd: cmd }, location.origin);
+      return true;
+    },
+  };
+  addEventListener('message', (e) => {
+    if (e.source !== window || e.origin !== location.origin || !e.data || typeof e.data.tvxData !== 'object') return;
+    Object.assign(companion.data, e.data.tvxData);
+    emit('companion', companion.data);
+  });
+
+  // YouTube's TV app needs the extension (it makes Chrome look like a TV to YouTube).
+  const tvApps = () => prefs.tvApps !== false && hasCompanion();
+  const appUrl = (app) => (app.tvUrl && tvApps() ? app.tvUrl : app.url);
 
   const dom = {
     sections: $('#sections'),
@@ -141,6 +171,10 @@
 
   const itemsById = new Map();   // card id -> app config, used by search and launch
 
+  /* Cards. An item is an app (logo or wordmark), or with `media: true` a
+     picture card: `image` (thumbnail; `glyph` SVG when there's none), `meta`
+     (small line under the title) and `progress` (0..1, the red bar). An item
+     can carry `action(item)` to run instead of opening `url`. */
   function appCard(app, index) {
     itemsById.set(app.id, app);
     // A <button>, not a link: links make Chrome show the URL in a bubble at the
@@ -154,6 +188,21 @@
     card.style.setProperty('--c', app.color || '#333');
     card.style.setProperty('--i', index);
     const label = app.badge || app.name;
+    if (app.media) {
+      card.classList.add('card--media');
+      const progress = Number(app.progress);
+      card.innerHTML = `
+        <span class="card-art">${app.glyph || ''}</span>
+        ${app.image ? `<img class="card-thumb" src="${esc(app.image)}" alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer">` : ''}
+        <span class="card-info">
+          <span class="card-title">${esc(app.name)}</span>
+          ${app.meta ? `<span class="card-meta">${esc(app.meta)}</span>` : ''}
+        </span>
+        ${progress > 0 ? `<span class="card-progress"><i style="scale:${Math.min(1, progress).toFixed(3)} 1"></i></span>` : ''}`;
+      const img = $('.card-thumb', card);
+      if (img) img.addEventListener('error', () => img.remove(), { once: true });   // broken thumbnail: show the glyph
+      return card;
+    }
     if (app.logo) {
       // width/height attributes keep the logo small even before style.css has loaded.
       card.innerHTML = `
@@ -168,14 +217,60 @@
     return card;
   }
 
+  // Rows are kept in `order` (data-order), whoever adds them.
+  function placeShelf(shelf, order) {
+    shelf.dataset.order = order;
+    const next = [...dom.sections.children].find((s) => Number(s.dataset.order || 0) > order);
+    dom.sections.insertBefore(shelf, next || null);
+  }
+
+  // Re-renders the SECTIONS rows. Rows added with makeShelf() are left alone.
   function render() {
-    itemsById.clear();
-    dom.sections.replaceChildren();
+    for (const shelf of dom.sections.querySelectorAll('[data-rendered]')) {
+      for (const card of shelf.querySelectorAll('.card')) itemsById.delete(card.dataset.id);
+      shelf.remove();
+    }
     for (const section of SECTIONS) {
       const renderer = renderers[section.type];
       if (!renderer) { console.warn(`[TVX] No renderer for section type "${section.type}"`); continue; }
-      dom.sections.appendChild(renderer(section));
+      const shelf = renderer(section);
+      shelf.dataset.rendered = '';
+      placeShelf(shelf, section.order ?? 0);
     }
+  }
+
+  /* ---- makeShelf(): a row a module fills in later -------------------------
+       const row = TVX.makeShelf({ id: 'continue', title: 'Continue watching', order: 10 });
+       row.setItems([{ id, name, url, media: true, image, meta, progress }, ...]);
+     A row with no items is hidden. `rail: true` (default) is one line that
+     scrolls sideways, like a TV; rows with hideOnSearch disappear while a
+     search is typed. Focus stays on the same card when the items change. */
+  function makeShelf({ id, title, order = 50, rail = true, hideOnSearch = true }) {
+    const shelf = document.createElement('section');
+    shelf.className = 'shelf shelf--row';
+    shelf.dataset.section = id;
+    if (hideOnSearch) shelf.dataset.hideOnSearch = '';
+    shelf.hidden = true;
+    shelf.innerHTML = `<h2 class="shelf-title"></h2><div class="${rail ? 'rail' : 'grid'}" role="list"></div>`;
+    $('.shelf-title', shelf).textContent = title;
+    const list = $('[role=list]', shelf);
+    placeShelf(shelf, order);
+    return {
+      el: shelf,
+      setTitle(text) { $('.shelf-title', shelf).textContent = text; },
+      setItems(items) {
+        const had = shelf.contains(document.activeElement) ? document.activeElement : null;
+        const hadIndex = had ? [...list.children].indexOf(had) : -1;
+        for (const card of list.children) itemsById.delete(card.dataset.id);
+        list.replaceChildren(...items.map((item, i) => appCard(item, i)));
+        shelf.hidden = items.length === 0;
+        if (had) {
+          const again = list.querySelector(`[data-id="${CSS.escape(had.dataset.id)}"]`)
+            || list.children[Math.min(hadIndex, list.children.length - 1)];
+          focusEl(again || firstCard());
+        }
+      },
+    };
   }
 
   /* =======================================================================
@@ -262,7 +357,8 @@
   function spotlightFor(el) {
     if (el?.classList?.contains('card')) {
       const app = itemsById.get(el.dataset.id);
-      if (app) return { key: app.id, title: app.name, desc: app.desc || 'Press OK to open', color: app.color };
+      const desc = (app && app.tvDesc && app.tvUrl && tvApps() ? app.tvDesc : app?.desc) || 'Press OK to open';
+      if (app) return { key: app.id + '|' + desc, title: app.name, desc, color: app.color };
     }
     if (el === dom.input) return { key: 'search', title: 'Search', desc: 'Find an app, or search Google and YouTube', color: DEFAULT_GLOW };
     if (el?.dataset?.engine) {
@@ -321,6 +417,7 @@
 
   function applyFilter() {
     const q = query();
+    document.body.classList.toggle('is-searching', !!q);   // hides Continue watching etc. while searching
     for (const shelf of dom.sections.querySelectorAll('.shelf--apps')) {
       let visible = 0;
       for (const card of shelf.querySelectorAll('.card')) {
@@ -353,7 +450,8 @@
 
   function webSearch(engineId, q = query()) {
     if (!q) return;
-    launch(engine(engineId).url + encodeURIComponent(q));
+    const e = engine(engineId);
+    launch((e.tvUrl && tvApps() ? e.tvUrl : e.url) + encodeURIComponent(q));
   }
 
   function clearSearch() {
@@ -623,22 +721,38 @@
   function launchCard(card) {
     const app = itemsById.get(card.dataset.id);
     if (!app) return;
-    try { sessionStorage.setItem(LAST_KEY, app.id); } catch { /* private mode */ }
     card.classList.remove('is-launching');
     void card.offsetWidth;               // restart the press animation
     card.classList.add('is-launching');
-    launch(app.url, app);
+    if (typeof app.action === 'function') { app.action(app); return; }   // e.g. play a file on this device
+    try { sessionStorage.setItem(LAST_KEY, app.id); } catch { /* private mode */ }
+    launch(appUrl(app), app);
   }
 
   // Open an app by id (used by voice commands).
   function launchApp(id) {
     const card = dom.sections.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
-    const app = itemsById.get(id);
-    if (card) launchCard(card); else if (app) launch(app.url, app);
+    const app = itemsById.get(id) || APPS.find((a) => a.id === id);
+    if (card) launchCard(card); else if (app) launch(appUrl(app), app);
   }
 
+  /* A link sent from the phone ("Send to TV"). With the extension, the
+     extension opens it (and fills the screen with the video), so this only
+     runs without it. */
+  function openLink(raw) {
+    let url;
+    try { url = new URL(String(raw)); } catch { return false; }
+    if (!/^https?:$/.test(url.protocol)) return false;
+    toast('Opening the link from your phone');
+    launch(url.href);
+    return true;
+  }
+
+  // `item.fill`: the video on the opened page fills the screen as soon as it
+  // plays (Continue watching). The extension does that part.
   function launch(url, item = null) {
     emit('launch', { url, item });
+    if (item && item.fill) companion.send({ fillNext: true });
     if (SETTINGS.openInNewTab) {
       window.open(url, '_blank', 'noopener');
       return;
@@ -677,10 +791,9 @@
          }, 500);
        }});
 
-       // Local media shelf: a renderer plus a section entry.
-       TVX.registerSection('media', (section) => { ...return element... });
-       TVX.sections.push({ id: 'media', title: 'On this device', type: 'media' });
-       TVX.render();
+       // A row of picture cards (see modules/media.js, modules/continue.js).
+       const row = TVX.makeShelf({ id: 'mine', title: 'My row', order: 30 });
+       row.setItems([{ id: 'x', name: 'Title', url: '…', media: true, image: '…' }]);
 
        // Voice/AI: listen for a phrase, then call TVX.search(text) or TVX.launch(url).
      ======================================================================= */
@@ -705,6 +818,7 @@
     registerModule,
     registerSection: (type, fn) => { renderers[type] = fn; },
     render: () => { render(); applyFilter(); },
+    makeShelf,
     prefs,
     savePrefs,
     focus: focusEl,
@@ -717,9 +831,13 @@
     webSearch,
     launch,
     launchApp,
+    openLink,
     toast,
     isTextField,
     refreshClock: tick,
+    companion,                            // the TVX Companion extension (see CORE)
+    tvApps,                               // true when YouTube's TV app is used
+    playing: false,                       // a module sets this while it plays video (no screensaver)
     remoteInfo: { url: '', phones: 0 },   // phone-remote address + how many phones are connected
     search: (text, engineId) => {
       if (engineId) return webSearch(engineId, text);
@@ -738,6 +856,9 @@
        {"t":"text","v":"lofi"}        replaces the search text
        {"t":"submit"}                 Enter in the search bar
        {"t":"voice",...}              handled by modules/voice.js via the 'remote' event
+       {"t":"open","url":"…"}         a link sent from the phone (the extension opens it if installed)
+       {"t":"click"}                  a tap in the phone's touchpad mouse mode: same as OK here
+       {"t":"ptr"} / {"t":"scroll"}   touchpad mouse moves: only used inside apps (extension)
        {"t":"remotes","n":1}          how many phones are connected (sent by the server)
      If the page is served without server.py (e.g. plain http.server), it keeps
      retrying quietly every few seconds and nothing else changes.
@@ -757,9 +878,9 @@
         if (hint && hint.dataset.url) hint.hidden = n > 0;   // the address is only needed until a phone joins
       };
 
-      // Media/volume keys only do something inside apps (via the TVX Companion extension).
+      // Media/volume keys only do something inside apps (via the TVX Companion extension),
+      // in the player for files on this device, or for music left playing (modules/nowplaying.js).
       const MEDIA_KEYS = new Set(['PlayPause', 'Rewind', 'Forward', 'VolumeUp', 'VolumeDown', 'Mute', 'Fullscreen']);
-      const hasCompanion = () => document.documentElement.dataset.tvxCompanion === '1';
       const mediaKeyHint = (k) => {
         if (k === 'Fullscreen') { if (!hasCompanion()) toast('Press the fullscreen key on the Chromebook, or install TVX Companion'); return; }
         toast(hasCompanion() ? 'Playback and volume work while something is playing in an app' : 'Install TVX Companion to control playback in apps');
@@ -769,7 +890,7 @@
         let msg;
         try { msg = JSON.parse(raw); } catch { return; }
         // A TVX tab in the background must not react while you're in an app.
-        if (document.hidden && ['key', 'text', 'submit', 'voice'].includes(msg.t)) return;
+        if (document.hidden && ['key', 'text', 'submit', 'voice', 'open', 'click', 'ptr', 'scroll'].includes(msg.t)) return;
         const field = document.activeElement;
         const otherField = isTextField(field) && field !== dom.input;   // e.g. a box in Settings
         switch (msg.t) {
@@ -784,6 +905,8 @@
             if (otherField) { if (field.form) field.form.requestSubmit(); }
             else if (query()) dom.form.requestSubmit();
             break;
+          case 'open': if (!hasCompanion()) openLink(msg.url); break;
+          case 'click': press('Enter'); break;
           case 'remotes': showPhones(msg.n); TVX.remoteInfo.phones = msg.n | 0; break;
           case 'hello':
             TVX.remoteInfo.url = msg.remote || '';

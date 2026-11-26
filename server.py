@@ -13,6 +13,10 @@ Routes
     /ws?role=tv      WebSocket for the dashboard
     /ws?role=remote  WebSocket for phone remotes
     /healthz         204 if the server is up (used by the extension)
+    /media/index.json   videos and music found on this device ("On this device" row)
+    /media/f/<id>       one of those files, with Range support so the player can seek
+    The /media routes only answer the TV itself (localhost), never other
+    devices on the Wi-Fi, so nobody else can browse your files.
 
 Relay: every text message from a remote is forwarded unchanged to every TV,
 and every message from a TV is forwarded to every remote. The server also
@@ -23,12 +27,15 @@ import argparse
 import asyncio
 import base64
 import hashlib
+import ipaddress
 import json
 import os
+import re
 import signal
 import socket
 import struct
 import sys
+import time
 from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -54,6 +61,25 @@ TYPES = {
     ".md": "text/plain; charset=utf-8",
 }
 
+# ---- "On this device": folders searched for videos and music ----
+# ChromeOS folders appear here once shared with Linux (Files app → right-click
+# → Share with Linux): Downloads at /mnt/chromeos/MyFiles/Downloads, USB
+# drives under /mnt/chromeos/removable/<name>. "Linux files" is the home folder.
+MEDIA_DIRS = ["~/Videos", "~/Movies", "~/Music", "~/Downloads", "~",
+              "/mnt/chromeos/MyFiles", "/mnt/chromeos/removable"]
+MEDIA_KINDS = {
+    ".mp4": ("video", "video/mp4"), ".m4v": ("video", "video/mp4"), ".webm": ("video", "video/webm"),
+    ".mkv": ("video", "video/x-matroska"), ".mov": ("video", "video/quicktime"),
+    ".mp3": ("audio", "audio/mpeg"), ".m4a": ("audio", "audio/mp4"), ".aac": ("audio", "audio/aac"),
+    ".ogg": ("audio", "audio/ogg"), ".oga": ("audio", "audio/ogg"), ".opus": ("audio", "audio/ogg"),
+    ".flac": ("audio", "audio/flac"), ".wav": ("audio", "audio/wav"),
+}
+MEDIA_MAX_FILES = 400       # newest first
+MEDIA_MAX_DEPTH = 4         # folders deep, below each starting folder
+MEDIA_SKIP = {"node_modules", "__pycache__", "venv", "site-packages", "Trash"}
+CHUNK = 256 * 1024
+media_cache = {"at": 0.0, "items": [], "paths": {}, "roots": []}
+
 REMOTE_URL = ""   # set from --public-host; shown on the TV
 closing = set()   # connections we've already said goodbye to (never send them anything else)
 tvs = set()       # StreamWriters of connected dashboards
@@ -62,11 +88,11 @@ remotes = set()   # StreamWriters of connected phone remotes
 
 # ---------------------------------------------------------------- HTTP ----
 
-def respond(writer, status, headers=None, body=b"", head_only=False):
+def respond(writer, status, headers=None, body=b"", head_only=False, length=None):
     lines = [f"HTTP/1.1 {status}", f"Date: {formatdate(usegmt=True)}", "Server: TVX"]
     for k, v in (headers or {}).items():
         lines.append(f"{k}: {v}")
-    lines.append(f"Content-Length: {len(body)}")
+    lines.append(f"Content-Length: {len(body) if length is None else length}")
     writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
     if body and not head_only:
         writer.write(body)
@@ -87,8 +113,9 @@ def resolve(path):
     return target
 
 
-async def serve_file(writer, method, path, headers):
-    """Answer one static-file request. Returns True to keep the connection open."""
+async def serve_file(writer, method, path, headers, local=False):
+    """Answer one static-file request. Returns True to keep the connection open.
+    `local` is True when the request comes from this machine (the TV)."""
     keep_alive = headers.get("connection", "").lower() != "close"
     conn = {"Connection": "keep-alive" if keep_alive else "close"}
 
@@ -101,6 +128,20 @@ async def serve_file(writer, method, path, headers):
     # logged as an error on chrome://extensions.
     if path == "/healthz":
         respond(writer, "204 No Content", {**conn, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
+        return keep_alive
+
+    if path.startswith("/media/"):
+        if not local:
+            respond(writer, "403 Forbidden", {**conn, "Content-Type": "text/plain"}, b"Only the TV can see its media")
+            return keep_alive
+        if path == "/media/index.json":
+            body = json.dumps(media_index(), separators=(",", ":")).encode()
+            respond(writer, "200 OK", {**conn, "Content-Type": "application/json", "Cache-Control": "no-store"}, body,
+                    head_only=(method == "HEAD"))
+            return keep_alive
+        if path.startswith("/media/f/"):
+            return await serve_media(writer, method, path[9:], headers, conn, keep_alive)
+        respond(writer, "404 Not Found", {**conn, "Content-Type": "text/plain"}, b"Not found")
         return keep_alive
 
     target = resolve(unquote(path))
@@ -123,6 +164,145 @@ async def serve_file(writer, method, path, headers):
     ctype = TYPES.get(target.suffix.lower(), "application/octet-stream")
     respond(writer, "200 OK", {**base, "Content-Type": ctype}, body, head_only=(method == "HEAD"))
     return keep_alive
+
+
+# --------------------------------------------------------------- media ----
+
+def root_label(root):
+    """A friendly name for a starting folder, shown on the TV."""
+    if root.parent == Path("/mnt/chromeos/removable"):
+        return f"USB · {root.name}"
+    if root == Path("/mnt/chromeos/MyFiles"):
+        return "My files"
+    if root == Path.home():
+        return "Linux files"
+    return root.name
+
+
+def scan_media():
+    """Find video and music files in MEDIA_DIRS (newest first). Hidden folders,
+    TVX itself and heavy developer folders are skipped, and the walk is
+    limited in depth and size so a huge drive can't stall the server."""
+    roots, seen, found = [], set(), []
+    for raw in MEDIA_DIRS:
+        base = Path(os.path.expanduser(raw))
+        starts = [base]
+        if base == Path("/mnt/chromeos/removable"):         # each USB drive is its own starting folder
+            try:
+                starts = sorted(base.iterdir())
+            except OSError:
+                starts = []
+        for start in starts:
+            try:
+                start = start.resolve()
+            except OSError:
+                continue
+            if not start.is_dir() or start in seen:
+                continue
+            seen.add(start)
+            roots.append(root_label(start))
+            depth0 = len(start.parts)
+            # "~" itself: only files directly in it (its subfolders are listed separately).
+            max_depth = 0 if start == Path.home() else MEDIA_MAX_DEPTH
+            walked = 0
+            for folder, dirs, files in os.walk(start, onerror=lambda e: None):
+                walked += 1
+                if walked > 3000:                           # a huge drive: stop here, the newest files are enough
+                    break
+                here = Path(folder)
+                level = len(here.parts) - depth0
+                dirs[:] = [] if level >= max_depth else [
+                    d for d in dirs
+                    if not d.startswith(".") and d not in MEDIA_SKIP and (here / d) != ROOT and (here / d) not in seen
+                ]
+                for name in files:
+                    kind = MEDIA_KINDS.get(os.path.splitext(name)[1].lower())
+                    if not kind or name.startswith("."):
+                        continue
+                    p = here / name
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    found.append((st.st_mtime, p, kind[0], st.st_size, here.name if here != start else root_label(start)))
+                if len(found) > MEDIA_MAX_FILES * 4:
+                    break
+    found.sort(key=lambda f: f[0], reverse=True)
+    items, paths = [], {}
+    for mtime, p, kind, size, folder in found[:MEDIA_MAX_FILES]:
+        mid = hashlib.sha1(os.fsencode(p)).hexdigest()[:16]
+        if mid in paths:
+            continue
+        paths[mid] = p
+        items.append({"id": mid, "name": p.stem, "ext": p.suffix.lower()[1:], "kind": kind,
+                      "size": size, "mtime": int(mtime), "folder": folder})
+    return roots, items, paths
+
+
+def media_index():
+    if time.monotonic() - media_cache["at"] > 10:          # rescan at most every 10 seconds
+        roots, items, paths = scan_media()
+        media_cache.update(at=time.monotonic(), roots=roots, items=items, paths=paths)
+    shared = Path("/mnt/chromeos/MyFiles").is_dir() or Path("/mnt/chromeos/removable").is_dir()
+    return {"roots": media_cache["roots"], "shared": shared, "items": media_cache["items"]}
+
+
+async def serve_media(writer, method, mid, headers, conn, keep_alive):
+    """Stream one media file in chunks (never the whole file in memory), with
+    Range support so the player can seek and Chrome can read the end of MP4s."""
+    path = media_cache["paths"].get(mid)
+    if path is None:
+        media_cache["at"] = 0                               # maybe it's new: rescan once
+        media_index()
+        path = media_cache["paths"].get(mid)
+    try:
+        size = path.stat().st_size if path else -1
+    except OSError:
+        size = -1
+    if size < 0:
+        respond(writer, "404 Not Found", {**conn, "Content-Type": "text/plain"}, b"Not found")
+        return keep_alive
+
+    start, end, status = 0, size - 1, "200 OK"
+    m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", headers.get("range", ""))
+    if m and (m.group(1) or m.group(2)):
+        if m.group(1):
+            start = int(m.group(1))
+            end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+        else:                                               # "bytes=-500": the last 500 bytes
+            start = max(0, size - int(m.group(2)))
+        if start > end:
+            respond(writer, "416 Range Not Satisfiable", {**conn, "Content-Range": f"bytes */{size}"})
+            return keep_alive
+        status = "206 Partial Content"
+
+    ctype = MEDIA_KINDS.get(path.suffix.lower(), ("", "application/octet-stream"))[1]
+    hdrs = {**conn, "Content-Type": ctype, "Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    if status.startswith("206"):
+        hdrs["Content-Range"] = f"bytes {start}-{end}/{size}"
+    length = end - start + 1
+    respond(writer, status, hdrs, length=length)
+    if method == "HEAD":
+        return keep_alive
+    with open(path, "rb") as f:
+        f.seek(start)
+        left = length
+        while left > 0:
+            chunk = f.read(min(CHUNK, left))
+            if not chunk:
+                break
+            writer.write(chunk)
+            left -= len(chunk)
+            await writer.drain()                            # wait for the TV to take it (it may stop and seek)
+    return keep_alive if left == 0 else False
+
+
+def is_local(writer):
+    peer = writer.get_extra_info("peername")
+    try:
+        return ipaddress.ip_address(peer[0].split("%")[0]).is_loopback
+    except (TypeError, ValueError, IndexError):
+        return False
 
 
 # ----------------------------------------------------------- WebSocket ----
@@ -253,7 +433,7 @@ async def handle(reader, writer):
                 role = parse_qs(url.query).get("role", ["remote"])[0]
                 await websocket(reader, writer, headers, "tv" if role == "tv" else "remote")
                 return
-            if not await serve_file(writer, method, url.path, headers):
+            if not await serve_file(writer, method, url.path, headers, is_local(writer)):
                 await writer.drain()
                 return
             await writer.drain()
@@ -285,7 +465,10 @@ async def main():
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--public-host", default=os.environ.get("TVX_PUBLIC_HOST", ""),
                     help="the Chromebook's Wi-Fi IP, shown on the TV as the phone-remote address")
+    ap.add_argument("--media", action="append", default=[], metavar="DIR",
+                    help="another folder to look for videos and music in (can be repeated)")
     args = ap.parse_args()
+    MEDIA_DIRS.extend(args.media)
 
     global REMOTE_URL
     if args.public_host:

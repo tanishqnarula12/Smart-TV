@@ -47,6 +47,7 @@
 
       function start() {
         if (active || document.hidden) return;
+        if (tvx.playing || tvx.sleeping) { arm(); return; }   // watching a file, or asleep (already black)
         active = true;
         clearTimeout(hideTimer);
         paint();

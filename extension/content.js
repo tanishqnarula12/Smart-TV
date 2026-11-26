@@ -14,29 +14,20 @@
      Ads         OK or ⏩ presses the site's own "Skip ad" button; optionally
                  pressed automatically (TVX Settings). Unskippable ads are left alone.
      voice       shows what you're saying; "pause", "play", "mute",
-                 "volume up", "skip"... run right here, anything else
-                 goes back to TVX (background.js)
+                 "volume up", "skip", "sleep in 30 minutes"... run right
+                 here, anything else goes back to TVX (background.js)
      text/submit type into the page's search box from the phone keyboard
+     ptr/click/scroll  the phone's touchpad mouse: a pointer drawn on the page
+     YouTube's TV app (youtube.com/tv) drives itself with arrow keys, so
+                 there the remote's keys are passed on as key presses
+     media       play/pause for music left playing in the background (Now playing)
    Kept light: the work only happens when a remote button is pressed.
+   (TVX itself is handled by bridge.js; Continue watching by watch.js.)
    ========================================================================= */
 (() => {
   'use strict';
   if (window.top !== window) return;                    // not inside iframes
-  if (location.port === '8000') {
-    // On TVX itself: say we're installed, remember this TVX address for Home,
-    // and pass on the TV-mode setting (full-screen window), now and when it changes.
-    const root = document.documentElement;
-    root.dataset.tvxCompanion = '1';
-    const report = () => {
-      // After the extension is reloaded, this page's old copy can't reach it: ignore that quietly.
-      try {
-        chrome.runtime.sendMessage({ tvxOrigin: location.origin, tvMode: root.dataset.tvMode || 'on', autoSkip: root.dataset.autoSkip || 'on' }).catch(() => {});
-      } catch {}
-    };
-    report();
-    new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-tv-mode', 'data-auto-skip'] });
-    return;
-  }
+  if (location.port === '8000') return;                 // TVX itself: see bridge.js
 
   // Like a TV: no mouse cursor while the remote is in use (moving the mouse brings it back).
   const hideCursor = () => document.documentElement.classList.add('tvx-no-cursor');
@@ -267,11 +258,33 @@
     }, 450);
   }
 
+  // YouTube's TV app: its Skip button takes the focus by itself when skipping is
+  // allowed, and is pressed with OK (Enter), like on a TV. A click does nothing there.
+  const TV_SKIP = 'ytlr-skip-button-renderer';
+  function tvSkipButton() {
+    const b = document.querySelector(TV_SKIP);
+    return b && b.getBoundingClientRect().width > 3 ? b : null;
+  }
+  function pressTvSkip(btn) {
+    pressed.add(btn);
+    if (!(document.activeElement && document.activeElement.closest(TV_SKIP))) btn.focus?.();
+    tvKey('Enter');
+    setTimeout(() => showOsd(tvSkipButton() === btn ? 'This ad can’t be skipped yet' : '⏭  Ad skipped', 1400), 600);
+  }
+
   // Look for a Skip button twice a second, but only while a video is on the page
   // and the tab is visible (cheap: the search is limited to the player).
   let lastSkip = null;
   setInterval(() => {
     if (document.hidden || !document.querySelector('video')) return;
+    if (isYouTubeTV()) {
+      const tb = tvSkipButton();
+      if (!tb) { lastSkip = null; return; }
+      if (autoSkip) { if (!pressed.has(tb)) pressTvSkip(tb); return; }
+      if (tb !== lastSkip) showOsd('Ad · press OK to skip', 4000);
+      lastSkip = tb;
+      return;
+    }
     const btn = skipButton();
     if (!btn) { lastSkip = null; return; }
     if (autoSkip) { if (!pressed.has(btn)) pressSkip(btn); lastSkip = null; return; }
@@ -337,9 +350,28 @@
     showOsd(`🔊  ${Math.round(video.volume * 100)}%`);
   }
 
+  /* Sleep timer by voice, without leaving the app ("sleep in 30 minutes",
+     "set a sleep timer for an hour", "cancel the sleep timer"). Returns
+     minutes (0 = cancel), or null if it's not a sleep phrase. */
+  const WORD_NUMBERS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty five': 45, sixty: 60, ninety: 90 };
+  function sleepMinutes(t) {
+    if (/^(cancel|stop|turn off|remove|clear)( the)? sleep( timer)?$|^sleep timer off$/.test(t)) return 0;
+    const m = t.match(/^(?:set )?(?:a |the )?sleep(?: timer)?(?: (?:in|for|after))? (half an?|\d+|[a-z]+(?: five)?) ?(minutes?|mins?|hours?|hrs?)$/);
+    if (!m) return null;
+    const n = /^half/.test(m[1]) ? 0.5 : /^\d+$/.test(m[1]) ? Number(m[1]) : WORD_NUMBERS[m[1]];
+    if (!n) return null;
+    return Math.min(600, Math.max(1, Math.round(/^h/.test(m[2]) ? n * 60 : n)));
+  }
+
   // Voice phrases that make sense inside a playing app. Returns true if handled.
   function voiceHere(text) {
     const t = text.toLowerCase().replace(/[.,!?]+$/, '').trim();
+    const sleep = sleepMinutes(t);
+    if (sleep !== null) {
+      try { chrome.runtime.sendMessage({ cmd: { sleep } }).catch(() => {}); } catch {}
+      showOsd(sleep ? `💤  Sleep in ${sleep} min` : '💤  Sleep timer off', 1800);
+      return true;
+    }
     const m = mainVideo();
     if (!m) return false;
     const v = m.video;
@@ -441,8 +473,225 @@
     return true;
   }
 
+  /* ---------- YouTube's TV app ----------
+     youtube.com/tv is built for a TV remote: it moves its own focus with the
+     arrow keys, OK is Enter and Back is Escape. So no ring here: the
+     remote's keys are passed on as key presses. On YouTube's home screen,
+     Back goes to TVX. Phone typing opens YouTube's search for that text. */
+  const isYouTubeTV = () => location.hostname === 'www.youtube.com' && location.pathname.startsWith('/tv');
+  const TV_KEYS = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Back: 27 };
+  let tvSearchTimer = 0;
+  let tvSearchText = '';
+
+  function tvKey(k) {
+    const key = k === 'Back' ? 'Escape' : k;
+    const o = { key, code: key, keyCode: TV_KEYS[k], which: TV_KEYS[k], bubbles: true, cancelable: true, composed: true };
+    const target = document.activeElement || document.body;
+    target.dispatchEvent(new KeyboardEvent('keydown', o));
+    target.dispatchEvent(new KeyboardEvent('keyup', o));
+  }
+  const tvSearch = (text) => { if (text.trim()) location.hash = '#/search?q=' + encodeURIComponent(text.trim()); };
+
+  function handleYouTubeTV(msg) {
+    if (msg.t === 'text') {
+      tvSearchText = String(msg.v ?? '');
+      clearTimeout(tvSearchTimer);
+      tvSearchTimer = setTimeout(() => tvSearch(tvSearchText), 700);   // search once you pause typing
+      return true;
+    }
+    if (msg.t === 'submit') {
+      // Enter on the phone: search, then move down from YouTube's on-screen
+      // keyboard to the first result, so OK plays it.
+      clearTimeout(tvSearchTimer);
+      tvSearch(tvSearchText);
+      let tries = 0;
+      const toResults = () => {
+        const el = document.activeElement;
+        if ((el && el.closest('yt-lockup-view-model, ytlr-tile-renderer')) || tries++ > 8) return;
+        tvKey('ArrowDown');
+        setTimeout(toResults, 300);
+      };
+      setTimeout(toResults, 1500);
+      return true;
+    }
+    if (msg.t !== 'key') return undefined;
+    if (msg.k in TV_KEYS) {
+      if (msg.k === 'Back' && /^#?\/?$/.test(location.hash)) return false;   // YouTube's home: back to TVX
+      tvKey(msg.k);
+      return true;
+    }
+    if (msg.k === 'Search') { location.hash = '#/search'; return true; }
+    if (msg.k === 'Forward' && tvSkipButton()) { pressTvSkip(tvSkipButton()); return true; }   // ⏩ skips an ad
+    if (msg.k === 'Fullscreen') return false;          // already full screen: the window toggles
+    return undefined;                                  // media and volume keys: handled below
+  }
+
+  /* ---------- Touchpad mouse (phone) ----------
+     The phone's touchpad "Mouse" mode moves a pointer drawn on the page; a
+     tap clicks whatever is under it, two fingers scroll. For the odd page
+     that needs a mouse: sign-in pages, cookie banners, menus. */
+  let cursor = null;
+  let px = -1, py = -1;
+  let cursorTimer = 0;
+  let hoverAt = 0;
+
+  function showCursor() {
+    if (!cursor || !cursor.isConnected) {
+      cursor = document.createElement('div');
+      cursor.id = 'tvx-cursor';
+      (document.body || document.documentElement).append(cursor);
+    }
+    if (px < 0) { px = innerWidth / 2; py = innerHeight / 2; }
+    px = Math.min(Math.max(px, 0), innerWidth - 3);
+    py = Math.min(Math.max(py, 0), innerHeight - 3);
+    cursor.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
+    cursor.classList.add('is-on');
+    clearTimeout(cursorTimer);
+    cursorTimer = setTimeout(() => cursor.classList.remove('is-on'), 6000);
+  }
+
+  const mouseOpts = () => ({ bubbles: true, cancelable: true, composed: true, view: window, clientX: px, clientY: py, button: 0 });
+
+  function movePointer(dx, dy) {
+    if (current) { current = null; placeRing(); }       // one pointer at a time: the ring steps aside
+    if (px < 0) { px = innerWidth / 2; py = innerHeight / 2; }   // first move: start from the middle
+    px += Number(dx) || 0;
+    py += Number(dy) || 0;
+    showCursor();
+    // Menus and players that react to hovering (YouTube's controls) see the pointer, a few times a second.
+    const now = performance.now();
+    if (now - hoverAt > 120) {
+      hoverAt = now;
+      const el = document.elementFromPoint(px, py);
+      if (el) { el.dispatchEvent(new MouseEvent('mouseover', mouseOpts())); el.dispatchEvent(new MouseEvent('mousemove', mouseOpts())); }
+    }
+  }
+
+  function clickPointer() {
+    showCursor();
+    const el = document.elementFromPoint(px, py);
+    if (!el) return;
+    const opts = mouseOpts();
+    const pointer = { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', pointer));
+    el.dispatchEvent(new MouseEvent('mousedown', opts));
+    const focusable = el.closest(FOCUSABLE);
+    if (focusable) { try { focusable.focus({ preventScroll: true }); } catch {} }
+    el.dispatchEvent(new PointerEvent('pointerup', pointer));
+    el.dispatchEvent(new MouseEvent('mouseup', opts));
+    el.dispatchEvent(new MouseEvent('click', opts));
+    cursor.classList.remove('is-click');
+    void cursor.offsetWidth;
+    cursor.classList.add('is-click');
+  }
+
+  function scrollPointer(dx, dy) {
+    showCursor();
+    // Scroll the box under the pointer if it scrolls (a list, a menu), else the page.
+    let el = document.elementFromPoint(px, py);
+    while (el && el !== document.body && el !== document.documentElement) {
+      const cs = getComputedStyle(el);
+      if ((/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 2) ||
+          (/(auto|scroll)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 2)) break;
+      el = el.parentElement;
+    }
+    const target = el && el !== document.body && el !== document.documentElement ? el : window;
+    target.scrollBy({ left: Number(dx) || 0, top: Number(dy) || 0 });
+  }
+
+  /* ---------- Now playing: music left playing in the background ----------
+     Home from a page playing sound with no video on screen keeps it playing
+     (background.js asks 'np-info'). TVX can pause/play it; 'pause' is also
+     sent to every tab by the sleep timer. Some players (Spotify) don't put
+     their media element in the page, so their own Play/Pause button is used. */
+  const PLAY_BUTTONS = [
+    '[data-testid="control-button-playpause"]', '#play-pause-button', '.ytp-play-button',
+    'button[aria-label^="Pause" i]', 'button[aria-label^="Play" i]',
+  ].join(',');
+  const mediaEls = () => [...document.querySelectorAll('video, audio')];
+
+  function nowPlayingMeta() {
+    const md = navigator.mediaSession && navigator.mediaSession.metadata;
+    const art = md && md.artwork && md.artwork.length ? md.artwork[md.artwork.length - 1].src : '';
+    const title = (md && md.title) || document.title.replace(/\s*[-–|•]\s*(Spotify|YouTube Music|YouTube|JioSaavn|Gaana|Wynk Music)\s*$/i, '');
+    return { title: String(title || location.hostname).slice(0, 140), artist: String((md && md.artist) || '').slice(0, 140), artwork: /^https?:/.test(art) ? art : '' };
+  }
+
+  // Music, not video: something is making sound but no video covers much of the screen.
+  function isMusicPage() {
+    const m = mainVideo();
+    return !(m && m.coverage > 0.25 && !m.video.paused);
+  }
+
+  function mediaCommand(a) {
+    const playing = mediaEls().filter((m) => !m.paused);
+    if (a === 'pause') {
+      playing.forEach((m) => m.pause());
+      if (filled) setFill(false);
+      if (!playing.length) {
+        const btn = document.querySelector('button[aria-label^="Pause" i], [data-testid="control-button-playpause"][aria-label^="Pause" i]');
+        if (btn) btn.click();
+      }
+      return true;
+    }
+    const el = playing[0] || (mainVideo() || {}).video || mediaEls().find((m) => m.currentTime > 0);
+    if (a === 'toggle' || a === 'PlayPause') {
+      if (el) togglePlay(el);
+      else { const btn = document.querySelector(PLAY_BUTTONS); if (btn) btn.click(); }
+      return true;
+    }
+    if (!el) return false;
+    if (a === 'Rewind') seek(el, -SEEK_SECONDS);
+    else if (a === 'Forward') seek(el, SEEK_SECONDS);
+    else if (a === 'VolumeUp') changeVolume(el, 0.1);
+    else if (a === 'VolumeDown') changeVolume(el, -0.1);
+    else if (a === 'Mute') changeVolume(el, 0);
+    return true;
+  }
+
+  // While this tab plays in the background, tell TVX when the song changes.
+  let lastMeta = '';
+  setInterval(() => {
+    if (!document.hidden) return;
+    const meta = nowPlayingMeta();
+    const s = JSON.stringify(meta);
+    if (s === lastMeta) return;
+    lastMeta = s;
+    try { chrome.runtime.sendMessage({ npMeta: meta }).catch(() => {}); } catch {}
+  }, 5000);
+
+  /* ---------- A video opened from TVX or the phone fills the screen ----------
+     (Continue watching, links sent to the TV.) background.js remembers that
+     this tab should; the first time a video plays here, we ask. */
+  let askedFill = false;
+  function askFill() {
+    if (askedFill || isYouTubeTV()) return;
+    askedFill = true;
+    try {
+      chrome.runtime.sendMessage({ askFill: true }).then((r) => {
+        if (r && r.fill && !filled) { hideCursor(); setFill(true); }
+      }, () => {});
+    } catch {}
+  }
+  document.addEventListener('playing', (e) => {
+    const m = mainVideo();
+    if (e.target instanceof HTMLVideoElement && m && m.video === e.target) askFill();
+  }, true);
+  // The video may already be playing before this script loads.
+  { const m = mainVideo(); if (m && !m.video.paused) askFill(); }
+
   /* ---------- Commands from background.js ---------- */
   function handle(msg) {
+    if (msg.t === 'np-info') return { keep: isMusicPage(), meta: nowPlayingMeta() };
+    if (msg.t === 'media') return mediaCommand(String(msg.a));
+    if (msg.t === 'osd') { showOsd(String(msg.v || ''), Number(msg.ms) || 2000); return true; }
+    if (msg.t === 'ptr') { movePointer(msg.dx, msg.dy); return true; }
+    if (msg.t === 'click') { clickPointer(); return true; }
+    if (msg.t === 'scroll') { scrollPointer(msg.dx, msg.dy); return true; }
+    if (isYouTubeTV()) {
+      const r = handleYouTubeTV(msg);
+      if (r !== undefined) return r;
+    }
     if (msg.t === 'voice') {
       if (msg.s === 'listening' || msg.s === 'partial') { showOsd('🎤  ' + (msg.v || 'Listening…'), 4000); return true; }
       if (msg.s === 'final') { if (voiceHere(String(msg.v || ''))) return true; showOsd('🎤  “' + msg.v + '”'); return false; }
@@ -498,8 +747,10 @@
     return false;
   }
 
+  const MESSAGES = new Set(['key', 'text', 'submit', 'voice', 'ptr', 'click', 'scroll', 'media', 'np-info', 'osd']);
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-    hideCursor();
+    if (!msg || !MESSAGES.has(msg.t)) return;          // not for us
+    if (msg.t !== 'media' && msg.t !== 'np-info' && msg.t !== 'osd') hideCursor();
     let result = false;
     try { result = handle(msg); } catch (err) { console.warn('[TVX]', err); }
     reply(typeof result === 'object' && result ? result : { handled: !!result });
