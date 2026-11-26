@@ -8,7 +8,10 @@
      Enter (OK)  click the item under the ring (video: play/pause)
      PlayPause, Rewind, Forward   control the main video
      VolumeUp/VolumeDown/Mute     the main video's volume
-     Back        exit video fullscreen (otherwise background.js goes Back)
+     Back        exit video fullscreen, else the previous page in this app
+                 (history.back(), see goBackInPage), else TVX
+     Ads         OK or ⏩ presses the site's own "Skip ad" button; optionally
+                 pressed automatically (TVX Settings). Unskippable ads are left alone.
      voice       shows what you're saying; "pause", "play", "mute",
                  "volume up", "skip"... run right here, anything else
                  goes back to TVX (background.js)
@@ -25,10 +28,12 @@
     root.dataset.tvxCompanion = '1';
     const report = () => {
       // After the extension is reloaded, this page's old copy can't reach it: ignore that quietly.
-      try { chrome.runtime.sendMessage({ tvxOrigin: location.origin, tvMode: root.dataset.tvMode || 'on' }).catch(() => {}); } catch {}
+      try {
+        chrome.runtime.sendMessage({ tvxOrigin: location.origin, tvMode: root.dataset.tvMode || 'on', autoSkip: root.dataset.autoSkip || 'on' }).catch(() => {});
+      } catch {}
     };
     report();
-    new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-tv-mode'] });
+    new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-tv-mode', 'data-auto-skip'] });
     return;
   }
 
@@ -213,6 +218,66 @@
     }
   }
 
+  /* ---------- Ads: the site's own "Skip" button ----------
+     Like the YouTube app on Android TV: when a site shows its Skip button,
+     OK (or ⏩) presses it. With "Skip ads when possible" on (TVX Settings,
+     default on), it's pressed for you as soon as it appears. Ads the site
+     doesn't let you skip are left alone; TVX never seeks through an ad. */
+  const SKIP_SELECTORS = [
+    '.ytp-skip-ad-button', '.ytp-ad-skip-button', '.ytp-ad-skip-button-modern',
+    '.ytp-ad-skip-button-slot button', 'button[id^="skip-button"]',
+    'button[aria-label^="Skip ad" i]', 'button[aria-label^="Skip Ad" i]',
+    '[data-testid*="skip-ad" i]', '[class*="skip-ad" i]', '[class*="skipAd"]',
+  ].join(',');
+  const AD_SHOWING = '.ad-showing, .ad-interrupting';   // YouTube marks its player like this during ads
+  let autoSkip = true;
+  try {
+    chrome.storage.local.get('autoSkip').then((v) => { if (typeof v.autoSkip === 'boolean') autoSkip = v.autoSkip; }, () => {});
+    chrome.storage.onChanged.addListener((c) => { if (c.autoSkip) autoSkip = c.autoSkip.newValue !== false; });
+  } catch {}
+
+  function skipButton() {
+    const scope = document.querySelector('#movie_player, .html5-video-player') || document;
+    for (const el of scope.querySelectorAll(SKIP_SELECTORS)) {
+      // Only a real, clickable button that says "skip": never the wrapper that
+      // holds the countdown before skipping is allowed.
+      const btn = el.closest('button, [role="button"]');
+      if (!btn) continue;
+      const label = `${btn.textContent} ${btn.getAttribute('aria-label') || ''} ${btn.className} ${btn.id}`;
+      if (!/skip/i.test(label)) continue;
+      const r = btn.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4 || btn.disabled) continue;
+      const cs = getComputedStyle(btn);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.1) continue;
+      return btn;
+    }
+    return null;
+  }
+  const adPlaying = () => !!document.querySelector(AD_SHOWING);
+
+  const pressed = new WeakSet();   // each Skip button is pressed once
+  const visible = (el) => el.isConnected && el.getBoundingClientRect().width > 3 && getComputedStyle(el).display !== 'none';
+  function pressSkip(btn) {
+    pressed.add(btn);
+    btn.click();
+    // Only claim success if the button actually went away.
+    setTimeout(() => {
+      showOsd(visible(btn) ? 'This site didn’t accept the skip · try again in a moment' : '⏭  Ad skipped', 1400);
+    }, 450);
+  }
+
+  // Look for a Skip button twice a second, but only while a video is on the page
+  // and the tab is visible (cheap: the search is limited to the player).
+  let lastSkip = null;
+  setInterval(() => {
+    if (document.hidden || !document.querySelector('video')) return;
+    const btn = skipButton();
+    if (!btn) { lastSkip = null; return; }
+    if (autoSkip) { if (!pressed.has(btn)) pressSkip(btn); lastSkip = null; return; }
+    if (btn !== lastSkip) showOsd('Ad · press OK to skip', 4000);
+    lastSkip = btn;
+  }, 500);
+
   /* ---------- Video ---------- */
   function mainVideo() {
     const vids = [...document.querySelectorAll('video')];
@@ -318,6 +383,28 @@
     if (notCancelled && field.form) field.form.requestSubmit();
   }
 
+  /* ---------- Back ----------
+     Goes back from inside the page (history.back()), not with Chrome's Back
+     button. Chrome's button skips every page that was opened without a real
+     tap or click, and pages opened with the remote never have one, so it
+     would jump straight past them to TVX. If nothing happens (no earlier page
+     in this tab), TVX takes over (background.js → Home). */
+  function goBackInPage() {
+    if (history.length <= 1) return false;               // nothing before this page: TVX
+    let moved = false;
+    const mark = () => { moved = true; };
+    addEventListener('popstate', mark, { once: true });   // same-page apps (YouTube, Netflix)
+    addEventListener('pagehide', mark, { once: true });   // normal page loads
+    history.back();
+    setTimeout(() => {
+      removeEventListener('popstate', mark);
+      if (!moved && !document.hidden) {
+        try { chrome.runtime.sendMessage({ goHome: true }).catch(() => {}); } catch {}
+      }
+    }, 900);
+    return true;
+  }
+
   /* ---------- Commands from background.js ---------- */
   function handle(msg) {
     if (msg.t === 'voice') {
@@ -330,6 +417,12 @@
     if (msg.t === 'submit') { submitText(); return true; }
 
     const video = watching();
+    // A Skip button on screen: OK and ⏩ press it (like Android TV).
+    if (msg.k === 'Enter' || msg.k === 'Forward' || (msg.k === 'ArrowRight' && video && !current)) {
+      const btn = skipButton();
+      if (btn) { pressSkip(btn); return true; }
+      if (msg.k !== 'Enter' && adPlaying()) { showOsd('Ad playing · skip appears when the site allows it', 1600); return true; }
+    }
     switch (msg.k) {
       case 'ArrowLeft':  if (video && !current) { seek(video, -SEEK_SECONDS); return true; } move('left'); return true;
       case 'ArrowRight': if (video && !current) { seek(video, SEEK_SECONDS); return true; } move('right'); return true;
@@ -347,9 +440,9 @@
       case 'VolumeDown': { const m = mainVideo(); if (m) changeVolume(m.video, -0.1); else showOsd('No video playing'); return true; }
       case 'Mute':       { const m = mainVideo(); if (m) changeVolume(m.video, 0); else showOsd('No video playing'); return true; }
       case 'Back':
-        if (current) { current = null; placeRing(); }   // first Back just hides the ring...
+        if (current) { current = null; placeRing(); }
         if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
-        return false;                                    // ...then background.js goes Back a page
+        return goBackInPage();
       case 'Search': {
         const f = findSearchField();
         if (f) { setCurrent({ el: f, box: f }); return true; }

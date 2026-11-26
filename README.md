@@ -33,7 +33,8 @@ A 10-foot TV home screen, an instant phone remote over Wi-Fi, voice search, live
 | 📺 **TV home screen** | App tiles with real logos, a spotlight that names the focused app, a background glow that takes on its colour, rolling-digit clock with live seconds, date and weather taking turns underneath. |
 | 📱 **Phone remote** | Open a web page on your phone (or scan the QR code on the TV): D-pad with hold-to-repeat, OK, Back, Home, voice, search, play/pause, ±10 s, full screen, volume. Installs to the home screen as an app. Median **~10 ms** from tap to the TV reacting on home Wi-Fi. |
 | 🎙️ **Voice** | Tap the mic and talk: words appear on the TV as you speak, then run as a command. *"Open Netflix"*, *"lofi beats on YouTube"*, *"play Arijit Singh on Spotify"*, *"settings"*, *"home"*. Inside a video: *"pause"*, *"mute"*, *"skip"*. |
-| 🧭 **Remote inside apps** | The TVX Companion extension moves a white focus ring through any site, one stop per video card (not every link in it), like a real TV. OK opens, Back goes back, Home always returns to TVX. |
+| 🧭 **Remote inside apps** | The TVX Companion extension moves a white focus ring through any site, one stop per video card (not every link in it), like a real TV. OK opens, Back goes to the app's previous page, Home always returns to TVX. |
+| ⏭️ **Skip ads** | Like the YouTube app on Android TV: when a site shows its **Skip** button, OK (or ⏩) presses it, or TVX presses it for you as soon as it appears (*Settings → Skip ads when possible*). |
 | 🖥️ **Looks like a TV** | Whole Chrome window goes full screen (no tabs, address bar or shelf), no mouse cursor, no scrollbars, a short boot splash. |
 | 🌙 **Screensaver** | After a few idle minutes: a dark drifting clock with the weather, so nothing burns into the panel. Any button wakes it. |
 | ⚙️ **Settings** | Clock 12/24 h, screensaver timer, weather (°C/°F, city), TV mode, **add any website as an app tile** by typing its name on your phone. |
@@ -144,11 +145,11 @@ HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), everything else is a
 |---|---|---|
 | D-pad (hold to repeat) | Arrow keys | Move focus |
 | OK | Enter | Open the focused app / button |
-| Back | Esc, Backspace, Chromebook Back key | Close panel → clear search → first app. Inside an app: previous page, then TVX |
+| Back | Esc, Backspace, Chromebook Back key | Close panel → clear search → first app. Inside an app: the app's previous page, then TVX |
 | Home | Home | Back to the TVX home screen from anywhere |
 | Search | `/` or just start typing | Search box: filters apps, or searches Google / YouTube |
 | Voice | | Speak a command (see below) |
-| ⏪ ⏯ ⏩ | | Play/pause and ±10 s on the video playing in an app |
+| ⏪ ⏯ ⏩ | | Play/pause and ±10 s on the video playing in an app; OK or ⏩ presses an ad's **Skip** button |
 | 🔉 🔇 🔊 | | Volume of the video playing in an app |
 | ⛶ | | Toggle full-screen TV mode |
 
@@ -195,7 +196,8 @@ Inside other sites the extension uses the same algorithm with two extra rules th
 
 - Keeps its own WebSocket to the server while you're inside apps. Chrome stops idle extension workers after 30 s, so it sends a heartbeat every 20 s and an alarm revives it if needed.
 - **Quiet reconnects:** Chrome logs every failed WebSocket attempt on `chrome://extensions`, but a failed `fetch` is silent, so it checks `/healthz` first and backs off (1.5 s → 1 min) while the server is away, waiting a little longer after a restart because ChromeOS's port forwarder needs a moment to see the new server. It only connects once TVX has been opened.
-- Back: exits video full screen, else browser Back, else TVX. Home: the TVX address you actually use. Voice phrases it can't handle in the page ("open Netflix") are handed to TVX as `#voice=…`.
+- **Back that stays in the app.** Chrome's Back button skips every page opened without a real tap, and pages opened with the remote never have one, so it would jump straight past YouTube to TVX. The extension goes back from inside the page (`history.back()`, which isn't subject to that rule) and only falls back to TVX when there's nothing earlier in the tab. Home: the TVX address you actually use.
+- **Skip ads:** watches the player for the site's own Skip button (twice a second, only while a video is on screen) and presses it, or shows *"Ad · press OK to skip"*. It reports *Ad skipped* only if the button actually went away, and never seeks through an ad the site doesn't let you skip. Voice phrases it can't handle in the page ("open Netflix") are handed to TVX as `#voice=…`.
 - TV mode: makes the **window** full screen (stays on across page loads, unlike the page Fullscreen API), hides the cursor while the remote is in use and hides the site's own focus outline so there's only one ring.
 
 ### TV details that matter
@@ -249,6 +251,8 @@ Everything was driven end to end in real Chromium with Playwright: an emulated A
 
 ## Known limits
 
+- **Ads you can't skip stay.** TVX only presses a site's own Skip button. To get rid of ads entirely, use YouTube Premium, or install a content blocker (for example uBlock Origin Lite) in the Chromebook's Chrome.
+- **The Chromebook's own Back key inside apps** is Chrome's Back button, so it can still skip pages you opened with the remote; use the phone's Back there.
 - **Volume** buttons change the playing video's volume, not the Chromebook's system volume (web pages and extensions can't reach it).
 - **In-app navigation is generic.** It's tuned for YouTube's and Netflix's card layouts and works on most sites, but some players have their own controls; Netflix seeking goes through its own keyboard shortcuts.
 - **YouTube is the desktop site.** YouTube's TV interface (`youtube.com/tv`) would feel even more native; not done yet.

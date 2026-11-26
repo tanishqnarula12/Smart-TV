@@ -3,7 +3,7 @@
    Keeps a WebSocket open to server.py and handles phone-remote commands
    while the TV is showing an app (any page that isn't the TVX dashboard):
      Home        -> open TVX in the current tab
-     Back        -> exit video fullscreen, else browser Back, else TVX
+     Back        -> exit video fullscreen, else the app's previous page, else TVX
      Fullscreen  -> toggle the whole Chrome window fullscreen (TV mode)
      voice       -> shown on the page; finished phrases go to TVX (#voice=...)
      everything else -> passed to content.js in the page (move, OK, play...)
@@ -21,9 +21,11 @@ const quiet = () => {};   // Chrome API calls can fail while the extension reloa
 let tvxUrl = 'http://localhost:8000/';
 chrome.storage.local.get('tvxUrl').then((v) => { if (v.tvxUrl) tvxUrl = v.tvxUrl; }, quiet);
 chrome.runtime.onMessage.addListener((msg, sender) => {
+  // content.js: Back found nothing to go back to in this tab.
+  if (msg && msg.goHome && sender.tab) { Promise.resolve(goHome(sender.tab)).catch(quiet); return; }
   if (msg && msg.tvxOrigin) {
     tvxUrl = msg.tvxOrigin + '/';
-    chrome.storage.local.set({ tvxUrl }).catch(quiet);
+    chrome.storage.local.set({ tvxUrl, autoSkip: msg.autoSkip !== 'off' }).catch(quiet);
     // TVX just loaded, so its server is up: start using the remote (and connect now).
     chrome.storage.session.set({ tvxInUse: true }).then(() => { retry = 0; connect(); }, quiet);
     if (sender.tab) applyTvMode(sender.tab, msg.tvMode).catch(quiet);
@@ -158,10 +160,14 @@ async function handle(raw) {
   }
 
   if (msg.t === 'key' && msg.k === 'Back') {
+    // The page goes back itself (see content.js goBackInPage). Only when there's
+    // no content script (new-tab page, chrome:// pages) or nothing earlier in
+    // this tab do we fall back to Chrome's Back, then TVX.
     const reply = tab ? await toPage(tab, msg) : null;
-    if (reply && reply.handled) return;              // e.g. left video fullscreen
-    try { await chrome.tabs.goBack(tab.id); }        // previous page in this tab...
-    catch { await goHome(tab); }                     // ...or TVX if there isn't one
+    if (reply && reply.handled) { if (tab) backedAt.set(tab.id, Date.now()); return; }
+    if (reply) return goHome(tab);                   // the page had nothing to go back to
+    try { await chrome.tabs.goBack(tab.id); }
+    catch { await goHome(tab); }
     return;
   }
 
@@ -170,6 +176,18 @@ async function handle(raw) {
   // No content script here (new-tab page, chrome:// pages): OK or Search brings you home.
   if (!reply && msg.t === 'key' && (msg.k === 'Enter' || msg.k === 'Search')) goHome(tab);
 }
+
+// If Back lands on a blank or New Tab page (the tab's first entry), a TV would
+// be showing nothing: go to TVX instead.
+const backedAt = new Map();   // tabId -> time of the last remote Back
+const EMPTY_PAGE = /^(about:blank|chrome:\/\/newtab|chrome:\/\/new-tab-page|chrome-search:)/;
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  const url = change.url || (change.status === 'complete' ? tab.url : '');
+  if (!url || !backedAt.has(tabId)) return;
+  if (Date.now() - backedAt.get(tabId) > 3000) { backedAt.delete(tabId); return; }
+  if (EMPTY_PAGE.test(url)) { backedAt.delete(tabId); Promise.resolve(goHome(tab)).catch(quiet); }
+});
+chrome.tabs.onRemoved.addListener((tabId) => backedAt.delete(tabId));
 
 // Toolbar button and Alt+Shift+H: back to TVX.
 chrome.action.onClicked.addListener((tab) => { Promise.resolve(goHome(tab)).catch(quiet); });

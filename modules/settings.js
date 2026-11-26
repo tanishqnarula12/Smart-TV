@@ -6,6 +6,7 @@
    with the remote: arrows move, OK changes a setting, Back closes it.
      - Clock: 12-hour / 24-hour
      - Screensaver: off, or after 2/5/10/15/30 minutes; "start now"
+     - Skip ads when possible: the extension presses a site's own Skip button
      - Weather: on/off, °C/°F, city
      - Add an app: any website becomes a tile (type on the phone remote)
      - Your apps: remove apps you added
@@ -41,6 +42,7 @@
           <div class="sheet-group">
             <button type="button" class="row" data-nav data-action="connect"><span>Connect a phone</span><b>QR code ›</b></button>
             <button type="button" class="row" data-nav data-action="tvmode"><span>TV mode (full screen)</span><b data-value="tvmode"></b></button>
+            <button type="button" class="row" data-nav data-action="autoskip"><span>Skip ads when possible</span><b data-value="autoskip"></b></button>
             <button type="button" class="row" data-nav data-action="clock"><span>Clock</span><b data-value="clock"></b></button>
             <button type="button" class="row" data-nav data-action="saver"><span>Screensaver</span><b data-value="saver"></b></button>
             <button type="button" class="row" data-nav data-action="saver-now"><span>Start screensaver now</span><b>›</b></button>
@@ -71,6 +73,10 @@
         </div>`;
       tvx.overlays.appendChild(sheet);
 
+      // The TVX Companion extension reads this to know whether to press "Skip ad" by itself.
+      const publishAutoSkip = () => { document.documentElement.dataset.autoSkip = tvx.prefs.autoSkip === false ? 'off' : 'on'; };
+      publishAutoSkip();
+
       const form = sheet.querySelector('.add-app');
       const mine = sheet.querySelector('[data-mine]');
       const mineTitle = sheet.querySelector('[data-mine-title]');
@@ -80,6 +86,7 @@
         sheet.querySelector('[data-value="clock"]').textContent = tvx.settings.clock24h ? '24-hour' : '12-hour';
         const m = tvx.settings.screensaverMinutes;
         sheet.querySelector('[data-value="saver"]').textContent = m ? `After ${m} min` : 'Off';
+        sheet.querySelector('[data-value="autoskip"]').textContent = tvx.prefs.autoSkip === false ? 'Off' : 'On';
         sheet.querySelector('[data-value="tvmode"]').textContent = tvx.prefs.tvMode === false ? 'Off' : 'On';
         sheet.querySelector('[data-value="weather"]').textContent = tvx.prefs.weatherOff ? 'Off' : 'On';
         sheet.querySelector('[data-value="units"]').textContent = tvx.prefs.weatherUnits === 'F' ? '°F' : '°C';
@@ -132,6 +139,7 @@
           save('screensaverMinutes', SAVER_STEPS[(i + 1) % SAVER_STEPS.length]);
           refresh();
         }
+        else if (action === 'autoskip') { save('autoSkip', tvx.prefs.autoSkip === false); publishAutoSkip(); refresh(); }
         else if (action === 'tvmode') { save('tvMode', tvx.prefs.tvMode === false); refresh(); }
         else if (action === 'weather') { save('weatherOff', !tvx.prefs.weatherOff); refresh(); }
         else if (action === 'units') { save('weatherUnits', tvx.prefs.weatherUnits === 'F' ? 'C' : 'F'); refresh(); }
