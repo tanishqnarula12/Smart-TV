@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>TVX</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0c11'/%3E%3Crect x='6' y='9' width='20' height='13' rx='2' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3Cpath d='M12 26h8' stroke='%23fff' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0a0c11">
+  <link rel="stylesheet" href="style.css?v=dev">
+  <!-- Boot splash: only the first time TVX opens in a session, not when coming back from an app. -->
+  <script>
+    try {
+      if (!sessionStorage.getItem('tvx:booted') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        document.documentElement.classList.add('boot');
+        sessionStorage.setItem('tvx:booted', '1');
+      }
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <!--
+    TVX layout
+    ----------
+    Every element that arrow keys can reach has a `data-nav` attribute.
+    To make something new reachable by the remote, add `data-nav` to it
+    (it must also be focusable: a link, a button, an input, or tabindex="0").
+  -->
+
+  <div class="splash" aria-hidden="true"><div class="splash-logo">TV<span>X</span></div></div>
+
+  <!-- Ambient glow behind everything; it takes the colour of the focused app.
+       Two layers crossfade, so a colour change never repaints anything visible. -->
+  <div class="ambient" aria-hidden="true"><i></i><i></i></div>
+
+  <!-- ===== Top bar: brand, search, clock ===== -->
+  <header class="topbar">
+    <div class="brand" aria-label="TVX">TV<span>X</span></div>
+
+    <form class="search" id="search" role="search" autocomplete="off">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/>
+        <path d="M16.5 16.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+      <input id="search-input" type="search" data-nav
+             placeholder="Search apps or the web"
+             aria-label="Search apps or the web" spellcheck="false">
+      <kbd class="search-key" aria-hidden="true">/</kbd>
+    </form>
+
+    <div class="topbar-tools">
+      <!-- modules/settings.js adds the gear button here -->
+      <div class="clock" aria-live="off">
+        <div class="clock-time">
+          <span class="clock-digits" id="clock-digits">--:--</span>
+          <span class="clock-side">
+            <span class="clock-sec" id="clock-sec"></span>
+            <span class="clock-ampm" id="clock-ampm"></span>
+          </span>
+        </div>
+        <!-- The date and the weather (modules/weather.js) take turns on this line. -->
+        <div class="clock-sub" id="clock-sub">
+          <span class="clock-date" id="clock-date"></span>
+          <span class="clock-weather" id="clock-weather" hidden></span>
+        </div>
+        <div class="status-row">
+          <span class="pill pill--offline" id="offline" hidden>Offline</span>
+          <span class="pill pill--remote" id="remote-status" hidden>Phone remote</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Web-search actions; app.js shows these while you type a query. -->
+  <div class="search-actions" id="search-actions" hidden></div>
+
+  <!-- ===== Spotlight: greeting + the focused item's name and description ===== -->
+  <section class="spotlight" aria-live="polite">
+    <p class="spotlight-greeting" id="greeting"></p>
+    <div class="spotlight-body" id="spotlight">
+      <h1 class="spotlight-title" id="spot-title">&nbsp;</h1>
+      <p class="spotlight-desc" id="spot-desc">&nbsp;</p>
+    </div>
+  </section>
+
+  <!-- ===== Dashboard sections (rows/shelves) =====
+       app.js renders them from the SECTIONS list. Don't hand-write shelves
+       here: add them to SECTIONS in app.js instead. -->
+  <main class="sections" id="sections"></main>
+
+  <!-- Bottom bar: key hints on the left, phone-remote address on the right. -->
+  <footer class="hints" aria-hidden="true">
+    <div class="hints-keys">
+      <span><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> Move</span>
+      <span><kbd>OK</kbd> Open</span>
+      <span><kbd>/</kbd> Search</span>
+      <span><kbd>Esc</kbd> Back</span>
+    </div>
+    <span class="remote-hint" id="remote-hint" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+      Phone remote: <b></b>
+    </span>
+  </footer>
+
+  <!-- EXTENSION SLOT: full-screen overlays (media player, voice UI, settings).
+       Modules can append their UI here; see section 8 of app.js. -->
+  <div id="overlays"></div>
+
+  <!-- Fades the screen out while an app launches. -->
+  <div class="veil" aria-hidden="true"></div>
+
+  <script src="app.js?v=dev"></script>
+  <!-- Optional modules: each one uses only the TVX API. Delete a line to drop that feature. -->
+  <script src="modules/settings.js?v=dev"></script>
+  <script src="modules/weather.js?v=dev"></script>
+  <script src="modules/screensaver.js?v=dev"></script>
+  <script src="modules/voice.js?v=dev"></script>
+  <script src="modules/connect.js?v=dev"></script>
+  <script src="modules/tvmode.js?v=dev"></script>
+</body>
+</html>

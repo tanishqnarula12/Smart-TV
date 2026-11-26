@@ -1,0 +1,309 @@
+/* TVX Remote: dark, thumb-friendly phone remote.
+   Pressed states switch on instantly (no transition) and ease back out on release,
+   so every tap feels immediate. */
+
+:root {
+  --bg: #0a0c11;
+  --ring: #161a23;
+  --ring-edge: #232937;
+  --btn: #1b2030;
+  --btn-down: #2b3246;
+  --text: #f3f5f9;
+  --muted: #8a93a8;
+  --ok: #f3f5f9;
+  --green: #34d27b;
+  --amber: #f5b53d;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --pad: min(78vw, 20rem, 40vh);   /* D-pad diameter */
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding: max(1rem, env(safe-area-inset-top)) 1.25rem max(1.5rem, env(safe-area-inset-bottom));
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: none;                /* no scrolling, zooming or tap delay on buttons */
+}
+
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Header ---------- */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.brand { font-size: 1.35rem; font-weight: 800; letter-spacing: 0.04em; }
+.brand span { color: var(--muted); }
+.brand small { margin-left: 0.3rem; font-size: 0.8rem; font-weight: 500; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--amber);
+  transition: background-color 200ms;
+}
+.status[data-state="live"] .dot { background: var(--green); box-shadow: 0 0 0 3px rgba(52, 210, 123, 0.18); }
+.status[data-state="connecting"] .dot,
+.status[data-state="waiting"] .dot { animation: blink 1.2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.35; } }
+
+/* "Install app" (shown when Chrome offers to install the remote) */
+.install {
+  margin-left: auto;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 0.85rem;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+/* ---------- Search panel ---------- */
+.search {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 1rem;
+  animation: drop 200ms var(--ease);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 3.2rem;
+  padding: 0 1.1rem;
+  border: 2px solid var(--ring-edge);
+  border-radius: 999px;
+  outline: none;
+  background: var(--ring);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;                   /* 16px+ stops iOS zooming into the field */
+  user-select: text;
+  -webkit-user-select: text;
+}
+.search input:focus { border-color: var(--text); }
+.search-close {
+  padding: 0 1.1rem;
+  border-radius: 999px;
+  background: var(--btn);
+  font-weight: 600;
+  touch-action: manipulation;
+}
+@keyframes drop { from { opacity: 0; transform: translateY(-0.5rem); } }
+
+/* ---------- D-pad ---------- */
+.pad-wrap {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem 0;
+}
+
+.dpad {
+  position: relative;
+  width: var(--pad);
+  height: var(--pad);
+  border-radius: 50%;
+  background: var(--ring);
+  box-shadow: inset 0 0 0 1px var(--ring-edge), 0 1.5rem 3rem -1rem rgba(0, 0, 0, 0.8);
+  touch-action: none;
+}
+
+/* Each direction is a quarter wedge of the circle; clip-path also limits where it can be tapped. */
+.dir {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  display: flex;
+  color: var(--muted);
+  transition: background-color 160ms var(--ease), color 160ms var(--ease);
+}
+.dir svg { width: 2rem; height: 2rem; transition: transform 160ms var(--ease); }
+.dir--up    { clip-path: polygon(50% 50%, 0 0, 100% 0);       justify-content: center; align-items: flex-start; padding-top: 9%; }
+.dir--right { clip-path: polygon(50% 50%, 100% 0, 100% 100%); justify-content: flex-end; align-items: center; padding-right: 9%; }
+.dir--down  { clip-path: polygon(50% 50%, 100% 100%, 0 100%); justify-content: center; align-items: flex-end; padding-bottom: 9%; }
+.dir--left  { clip-path: polygon(50% 50%, 0 100%, 0 0);       justify-content: flex-start; align-items: center; padding-left: 9%; }
+
+.dir.is-down { background: var(--btn-down); color: var(--text); transition-duration: 0s; }
+.dir--up.is-down svg    { transform: translateY(-3px); transition-duration: 0s; }
+.dir--right.is-down svg { transform: translateX(3px);  transition-duration: 0s; }
+.dir--down.is-down svg  { transform: translateY(3px);  transition-duration: 0s; }
+.dir--left.is-down svg  { transform: translateX(-3px); transition-duration: 0s; }
+
+.ok {
+  position: absolute;
+  inset: 31%;
+  z-index: 1;
+  border-radius: 50%;
+  background: var(--btn);
+  box-shadow: 0 0 0 0.45rem var(--bg), inset 0 0 0 1px var(--ring-edge);
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  transition: transform 160ms var(--ease), background-color 160ms var(--ease), color 160ms var(--ease);
+}
+.ok.is-down {
+  transform: scale(0.93);
+  background: var(--ok);
+  color: var(--bg);
+  transition-duration: 0s;
+}
+
+/* ---------- Action row ---------- */
+.actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.8rem;
+}
+.action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  height: 4.6rem;
+  border-radius: 1.2rem;
+  background: var(--btn);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+  transition: transform 160ms var(--ease), background-color 160ms var(--ease), color 160ms var(--ease);
+}
+.action svg { width: 1.5rem; height: 1.5rem; color: var(--text); }
+.action.is-down {
+  transform: scale(0.95);
+  background: var(--btn-down);
+  color: var(--text);
+  transition-duration: 0s;
+}
+
+/* Voice: accent colour; pulses while the mic is listening. */
+.action--voice { position: relative; background: #2a3f86; color: #dfe6ff; }
+.action--voice svg { color: #fff; }
+.action--voice::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid #7b9bff;
+  opacity: 0;
+  pointer-events: none;
+}
+.action--voice.is-listening { background: #4f7cff; color: #fff; }
+.action--voice.is-listening::after { animation: listen 1.2s ease-out infinite; }
+@keyframes listen { from { opacity: 0.9; transform: scale(1); } to { opacity: 0; transform: scale(1.18); } }
+
+.heard {
+  margin: 0.9rem 0 0;
+  padding: 0.8rem 1.1rem;
+  border-radius: 1rem;
+  background: var(--ring);
+  font-size: 1.05rem;
+  color: var(--text);
+  animation: drop 200ms var(--ease);
+}
+.heard.is-hint { color: var(--muted); font-size: 0.92rem; }
+
+/* ---------- Media row ---------- */
+.media {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.8rem;
+  margin-top: 0.8rem;
+}
+.media-btn {
+  display: grid;
+  place-items: center;
+  height: 3.6rem;
+  border-radius: 999px;
+  background: var(--ring);
+  box-shadow: inset 0 0 0 1px var(--ring-edge);
+  color: var(--text);
+  transition: transform 160ms var(--ease), background-color 160ms var(--ease);
+}
+.media-btn svg { width: 1.45rem; height: 1.45rem; }
+.media-btn path { fill: none; }
+.media-btn--play svg path:first-child,
+.media-btn[data-key="Rewind"] path,
+.media-btn[data-key="Forward"] path { fill: currentColor; stroke-width: 1.6; }
+.media-btn.is-down {
+  transform: scale(0.93);
+  background: var(--btn-down);
+  transition-duration: 0s;
+}
+
+/* ---------- Volume row ---------- */
+.volume {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 0.8rem;
+  margin-top: 0.8rem;
+}
+.vol-btn {
+  display: grid;
+  place-items: center;
+  height: 3.4rem;
+  min-width: 4.2rem;
+  border-radius: 999px;
+  background: var(--ring);
+  box-shadow: inset 0 0 0 1px var(--ring-edge);
+  color: var(--text);
+  transition: transform 160ms var(--ease), background-color 160ms var(--ease);
+}
+.vol-btn svg { width: 1.45rem; height: 1.45rem; }
+.vol-btn path:first-child { fill: currentColor; stroke-width: 1.4; }
+.vol-btn.is-down { transform: scale(0.93); background: var(--btn-down); transition-duration: 0s; }
+
+/* Short screens (landscape, small phones): tighten everything up. */
+@media (max-height: 700px) {
+  .pad-wrap { padding: 0.75rem 0; }
+  .action { height: 3.8rem; }
+  .media-btn { height: 3.1rem; }
+  .vol-btn { height: 3rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

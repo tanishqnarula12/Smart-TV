@@ -1,0 +1,867 @@
+/* =========================================================================
+   TVX — style.css
+   -------------------------------------------------------------------------
+   1. Theme tokens        change colours, sizes and motion here
+   2. Base
+   3. Top bar & clock
+   4. Search & search actions
+   5. Shelves & app cards
+   6. Focus states        what the "selected" item looks like
+   7. Motion              entrance, launch and fade animations
+   8. Extension slots     styles for future modules
+   9. Responsive & reduced motion
+
+   Performance notes (low-power Chromebook):
+   - Animations only touch `opacity`, `translate` and `scale`, which the
+     GPU handles without re-laying out the page.
+   - No backdrop-filter or blur, and no animated box-shadows: the glow sits
+     on a pseudo-element that only fades in and out.
+   ========================================================================= */
+
+/* ---------- 1. Theme tokens ---------- */
+:root {
+  --bg: #0a0c11;
+  --bg-glow: #18203a;
+  --surface: rgba(255, 255, 255, 0.06);
+  --surface-strong: rgba(255, 255, 255, 0.11);
+  --text: #f3f5f9;
+  --muted: #8a93a8;
+  --focus: #ffffff;
+
+  --radius: 1.1rem;
+  --gap: 1.6rem;
+  --pad-x: 4.5rem;
+  --cols: 4;                 /* app cards per row */
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 140ms;
+  --t-med: 240ms;
+  --focus-scale: 1.06;
+
+  /* Everything is sized in rem, so this one line scales the whole UI.
+     ~17px on a 1366px Chromebook screen, ~23px on a 1080p TV. */
+  font-size: clamp(14px, 1.2vw, 30px);
+}
+
+/* ---------- 2. Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html {
+  scroll-padding: 7rem 0 4rem;     /* keep focused rows clear of the edges */
+  background: var(--bg);
+  scrollbar-width: none;           /* TVs don't have scrollbars */
+}
+html::-webkit-scrollbar { display: none; }
+/* No text selection, image dragging or cursor, like a TV (modules/tvmode.js). */
+body { user-select: none; -webkit-user-select: none; }
+img { -webkit-user-drag: none; }
+input { user-select: text; -webkit-user-select: text; }
+html.no-cursor, html.no-cursor * { cursor: none !important; }
+
+/* ---- Boot splash ---- */
+.splash { display: none; }
+html.boot .splash {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  pointer-events: none;
+  animation: splash-out 500ms 1100ms ease forwards;
+}
+.splash-logo {
+  font-size: 5rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  animation: splash-in 800ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.splash-logo span { color: var(--muted); }
+@keyframes splash-in { from { opacity: 0; scale: 0.9; } }
+@keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+/* While the splash plays, hold the home screen's own entrance until it lifts. */
+html.boot .card { animation-delay: calc(var(--i, 0) * 45ms + 1250ms); }
+html.boot .topbar, html.boot .spotlight { animation-delay: 1150ms; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* Base background on its own fixed layer, so scrolling never repaints it. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg);
+  pointer-events: none;
+}
+
+/* Ambient glow: two fixed layers tinted with the focused app's colour (--glow).
+   app.js paints the hidden one and crossfades, so only opacity animates. */
+.ambient i {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  --glow: var(--bg-glow);
+  background:
+    radial-gradient(60% 55% at 12% -8%, color-mix(in srgb, var(--glow) 42%, transparent) 0%, transparent 72%),
+    radial-gradient(45% 40% at 92% 4%, color-mix(in srgb, var(--glow) 18%, transparent) 0%, transparent 70%);
+  opacity: 0;
+  transition: opacity 900ms ease;
+  pointer-events: none;
+}
+.ambient i.is-on { opacity: 1; }
+
+kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0.1em 0.45em;
+  border-radius: 0.4em;
+  background: var(--surface-strong);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85em;
+  text-align: center;
+}
+
+/* ---------- 3. Top bar & clock ---------- */
+.topbar {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 34rem) 1fr;
+  align-items: center;
+  gap: 2rem;
+  padding: 2.4rem var(--pad-x) 1.2rem;
+  animation: fade-in 500ms var(--ease) backwards;
+}
+
+.brand {
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.brand span { color: var(--muted); }
+
+.topbar-tools {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 3.2rem;
+  height: 3.2rem;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+              border-color var(--t-fast) var(--ease), scale var(--t-med) var(--ease);
+}
+.icon-btn svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
+.icon-btn:focus { background: var(--surface-strong); color: var(--text); border-color: var(--focus); scale: 1.08; }
+
+/* ---- Clock: rolling digits ---- */
+.clock {
+  text-align: right;
+  line-height: 1.1;
+}
+.clock-time {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.55rem;
+}
+.clock-digits {
+  display: inline-flex;
+  font-size: 2.7rem;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+/* Each character sits in a slot; old and new characters overlap during the roll. */
+.slot {
+  display: inline-grid;
+  overflow: hidden;
+  min-width: 0.6em;
+  text-align: center;
+}
+.slot--sep { min-width: 0.28em; }
+.slot > .d { grid-area: 1 / 1; }
+.clock-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.clock-sec {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  opacity: 0.75;
+}
+.clock-sec .slot { min-width: 0.62em; }
+
+/* ---- Date <-> weather line ---- */
+.clock-sub {
+  display: grid;
+  justify-items: end;
+  margin-top: 0.35rem;
+  font-size: 1rem;
+  color: var(--muted);
+}
+.clock-date, .clock-weather {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+  transition: opacity 450ms var(--ease), translate 450ms var(--ease);
+}
+.clock-weather { opacity: 0; translate: 0 0.6rem; }
+.clock-sub.show-weather .clock-date { opacity: 0; translate: 0 -0.6rem; }
+.clock-sub.show-weather .clock-weather { opacity: 1; translate: 0 0; }
+.clock-weather b { color: var(--text); font-weight: 600; }
+.wx-icon { width: 1.25rem; height: 1.25rem; fill: none; stroke: var(--text); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wx-range, .wx-place { opacity: 0.8; }
+.wx-range::before, .wx-place::before { content: "·"; margin-right: 0.45rem; }
+
+.status-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.status-row:not(:has(.pill:not([hidden]))) { display: none; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text);
+  animation: fade-in 400ms var(--ease);
+}
+.pill::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+}
+.pill--remote::before { background: #34d27b; }
+.pill--offline::before { background: #f5b53d; }
+
+/* ---------- Spotlight ---------- */
+.spotlight {
+  padding: 0.6rem var(--pad-x) 0;
+  animation: fade-in 600ms 100ms var(--ease) backwards;
+}
+.spotlight-greeting {
+  margin: 0 0 0.3rem;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.spotlight-title {
+  margin: 0;
+  font-size: 3.1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.spotlight-desc {
+  margin: 0.4rem 0 0;
+  font-size: 1.2rem;
+  color: var(--muted);
+}
+
+/* ---------- 4. Search & search actions ---------- */
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  height: 3.6rem;
+  padding: 0 1.3rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 2px solid transparent;
+  transition: background-color var(--t-med) var(--ease),
+              border-color var(--t-fast) var(--ease),
+              scale var(--t-med) var(--ease);
+}
+.search:focus-within {
+  background: var(--surface-strong);
+  border-color: var(--focus);
+  scale: 1.02;
+}
+.search-icon {
+  width: 1.4rem;
+  height: 1.4rem;
+  flex: none;
+  color: var(--muted);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.15rem;
+}
+.search input::placeholder { color: var(--muted); }
+.search input::-webkit-search-cancel-button { display: none; }
+.search-key {
+  flex: none;
+  color: var(--muted);
+  transition: opacity var(--t-fast);
+}
+.search:focus-within .search-key { opacity: 0; }
+
+.search-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  padding: 0.2rem var(--pad-x) 0.6rem;
+}
+.search-actions:not([hidden]) { animation: drop-in var(--t-med) var(--ease); }
+
+.chip {
+  padding: 0.7rem 1.3rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--t-fast) var(--ease),
+              color var(--t-fast) var(--ease),
+              scale var(--t-med) var(--ease);
+}
+.chip strong { font-weight: 600; }
+
+/* ---------- 5. Shelves & app cards ---------- */
+.sections {
+  padding: 1.6rem var(--pad-x) 6rem;   /* bottom room for the fixed hint bar */
+}
+
+.shelf + .shelf { margin-top: 2.8rem; }
+
+.shelf-title {
+  margin: 0 0 1.1rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 1.1rem 1.3rem;
+  border: 0;
+  border-radius: var(--radius);
+  font: inherit;
+  text-align: left;
+  appearance: none;
+  /* --c is the app's colour, set from the APPS config in app.js. */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 38%),   /* soft top sheen */
+    linear-gradient(145deg,
+      color-mix(in srgb, var(--c) 92%, #fff 8%) 0%,
+      color-mix(in srgb, var(--c) 38%, #07080c) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  color: #fff;
+  text-decoration: none;
+  outline: none;
+  cursor: pointer;
+  will-change: scale;
+  transition: scale var(--t-med) var(--ease);
+  animation: rise 520ms var(--ease) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms + 120ms);
+}
+
+/* Dark layer that dims the cards that aren't focused. */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #000;
+  opacity: 0;
+  transition: opacity var(--t-med) var(--ease);
+  pointer-events: none;
+}
+
+.card-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-bottom: 1.6rem;
+}
+.card-logo {
+  height: 3.2rem;
+  width: auto;
+  max-width: 55%;
+  user-select: none;
+}
+.card-word {
+  font-size: 2.7rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+}
+.card-word--long { font-size: 2.1rem; letter-spacing: -0.01em; }
+.card--wordmark .card-badge { padding-bottom: 0; }
+
+.card-name {
+  position: relative;
+  font-size: 1.15rem;
+  font-weight: 600;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+
+.card.is-hidden { display: none; }
+/* After the intro, cards revealed by clearing a search fade in quickly, not staggered. */
+.is-ready .card { animation-duration: 260ms; animation-delay: 0ms; }
+
+.empty {
+  margin: 0;
+  padding: 2.4rem 0;
+  color: var(--muted);
+  font-size: 1.15rem;
+}
+.empty:not([hidden]) { animation: fade-in var(--t-med) var(--ease); }
+
+/* ---------- 6. Focus states ---------- */
+/* Focus ring and glow live on ::after and only fade in, which keeps them cheap. */
+.card::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: calc(var(--radius) + 6px);
+  border: 3px solid var(--focus);
+  box-shadow:
+    0 1.4rem 2.6rem -0.8rem rgba(0, 0, 0, 0.75),
+    0 0 2.2rem color-mix(in srgb, var(--c) 50%, transparent);
+  opacity: 0;
+  scale: 0.97;
+  transition: opacity var(--t-fast) var(--ease), scale var(--t-med) var(--ease);
+  pointer-events: none;
+}
+
+.card:focus {
+  scale: var(--focus-scale);
+  z-index: 1;
+}
+.card:focus::after {
+  opacity: 1;
+  scale: 1;
+}
+.grid:focus-within .card:not(:focus)::before { opacity: 0.32; }
+
+.chip:focus {
+  background: var(--focus);
+  color: #0a0c11;
+  scale: 1.05;
+}
+
+/* ---------- 7. Motion ---------- */
+@keyframes rise {
+  from { opacity: 0; translate: 0 1.2rem; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes drop-in {
+  from { opacity: 0; translate: 0 -0.5rem; }
+}
+/* Quick "press" when an app opens. */
+@keyframes press {
+  0%   { scale: var(--focus-scale); }
+  45%  { scale: 0.97; }
+  100% { scale: var(--focus-scale); }
+}
+.card.is-launching { animation: press 260ms var(--ease); }
+
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--bg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-in;
+}
+body.is-leaving .veil { opacity: 1; }
+
+/* ---------- Footer hints ---------- */
+.hints {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 2.2rem var(--pad-x) 1.5rem;
+  background: linear-gradient(to top, var(--bg) 35%, transparent);
+  color: var(--muted);
+  font-size: 0.92rem;
+  pointer-events: none;
+  animation: fade-in 600ms 500ms var(--ease) backwards;
+}
+.hints-keys { display: flex; gap: 2rem; }
+.hints kbd { margin-right: 0.25em; }
+.remote-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.remote-hint svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.remote-hint b { color: var(--text); font-weight: 600; }
+
+/* ---------- Toast ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 5.5rem;
+  z-index: 60;
+  padding: 0.8rem 1.5rem;
+  border-radius: 999px;
+  background: rgba(243, 245, 249, 0.96);
+  color: #0a0c11;
+  font-size: 1.05rem;
+  font-weight: 600;
+  opacity: 0;
+  translate: -50% 0.8rem;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease), translate 220ms var(--ease);
+}
+.toast.is-on { opacity: 1; translate: -50% 0; }
+
+/* ---------- Settings side panel (modules/settings.js) ---------- */
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(5, 6, 9, 0.55);
+  opacity: 0;
+  transition: opacity 260ms var(--ease);
+}
+.sheet.is-open { opacity: 1; }
+.sheet-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(34rem, 92vw);
+  padding: 2.4rem 2.2rem;
+  overflow-y: auto;
+  background: #12151d;
+  box-shadow: -1.5rem 0 3rem rgba(0, 0, 0, 0.45);
+  translate: 100% 0;
+  transition: translate 280ms var(--ease);
+}
+.sheet.is-open .sheet-panel { translate: 0 0; }
+.sheet-title { margin: 0 0 1.4rem; font-size: 1.9rem; font-weight: 700; }
+.sheet-sub {
+  margin: 1.8rem 0 0.7rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sheet-group { display: grid; gap: 0.5rem; }
+.sheet-note { margin: 0.6rem 0 0; font-size: 0.9rem; color: var(--muted); }
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 1rem 1.2rem;
+  border: 2px solid transparent;
+  border-radius: 0.9rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.1rem;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), scale var(--t-med) var(--ease);
+}
+.row b { font-weight: 500; color: var(--muted); }
+.row span { display: inline-flex; align-items: center; gap: 0.7rem; }
+.row:focus { background: var(--surface-strong); border-color: var(--focus); scale: 1.02; }
+.row:focus b { color: var(--text); }
+.swatch { width: 0.9rem; height: 0.9rem; border-radius: 0.3rem; }
+
+.add-app, .inline-form { display: grid; gap: 0.6rem; }
+.inline-form { grid-template-columns: 1fr auto; margin-top: 0.6rem; }
+.sheet input {
+  height: 3.3rem;
+  padding: 0 1.1rem;
+  border: 2px solid transparent;
+  border-radius: 0.9rem;
+  outline: none;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.05rem;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.sheet input::placeholder { color: var(--muted); }
+.sheet input:focus { border-color: var(--focus); background: var(--surface-strong); }
+.btn {
+  height: 3.3rem;
+  padding: 0 1.4rem;
+  border: 2px solid transparent;
+  border-radius: 0.9rem;
+  background: var(--text);
+  color: #0a0c11;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+  transition: scale var(--t-med) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.btn:focus { scale: 1.03; box-shadow: 0 0 0 3px #12151d, 0 0 0 6px var(--focus); }
+.btn--ghost { width: 100%; margin-top: 2rem; background: var(--surface); color: var(--text); }
+.btn--ghost:focus { background: var(--surface-strong); }
+
+/* ---------- Screensaver (modules/screensaver.js) ---------- */
+.saver {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: #000;
+  opacity: 0;
+  transition: opacity 700ms ease;
+  cursor: none;
+}
+.saver.is-on { opacity: 1; }
+.saver-glow {
+  position: absolute;
+  inset: -20%;
+  background: radial-gradient(40% 35% at 50% 50%, rgba(70, 90, 160, 0.22), transparent 70%);
+  animation: saver-drift 47s ease-in-out infinite alternate;
+}
+.saver-inner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  text-align: center;
+  translate: -50% -50%;
+  animation: saver-drift 61s ease-in-out infinite alternate;
+}
+.saver-time { font-size: 8rem; font-weight: 200; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.9); }
+.saver-time small { margin-left: 0.6rem; font-size: 1.6rem; font-weight: 500; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.5); }
+.saver-date { margin-top: 1rem; font-size: 1.6rem; color: rgba(255, 255, 255, 0.6); }
+.saver-weather { margin-top: 0.5rem; font-size: 1.3rem; color: rgba(255, 255, 255, 0.45); }
+/* Slow drift so nothing stays in one spot (TV panel protection). */
+@keyframes saver-drift {
+  0%   { transform: translate(-18vw, -14vh); }
+  50%  { transform: translate(14vw, 10vh); }
+  100% { transform: translate(-6vw, 16vh); }
+}
+
+/* ---------- Voice panel (modules/voice.js) ---------- */
+.voice {
+  position: fixed;
+  left: 50%;
+  bottom: 6rem;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 1.3rem;
+  min-width: min(40rem, 90vw);
+  max-width: 90vw;
+  padding: 1.2rem 1.8rem 1.2rem 1.2rem;
+  border-radius: 1.6rem;
+  background: rgba(18, 21, 29, 0.96);
+  box-shadow: 0 1.5rem 3rem rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  translate: -50% 1rem;
+  transition: opacity 240ms var(--ease), translate 240ms var(--ease);
+}
+.voice.is-on { opacity: 1; translate: -50% 0; }
+.voice-mic {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.6rem;
+  height: 3.6rem;
+  border-radius: 50%;
+  background: #4f7cff;
+  color: #fff;
+}
+.voice-mic svg { width: 1.7rem; height: 1.7rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* Pulsing ring while listening (one small layer: scale + opacity only). */
+.voice-mic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid #4f7cff;
+  opacity: 0;
+}
+.voice[data-state="listening"] .voice-mic::after { animation: voice-pulse 1.3s ease-out infinite; }
+.voice[data-state="error"] .voice-mic { background: #b4232f; }
+@keyframes voice-pulse {
+  from { opacity: 0.8; scale: 1; }
+  to   { opacity: 0; scale: 1.7; }
+}
+.voice-text { margin: 0; font-size: 1.6rem; font-weight: 600; }
+.voice-hint { margin: 0.3rem 0 0; font-size: 0.95rem; color: var(--muted); }
+.voice-hint:empty { display: none; }
+
+/* ---------- Connect a phone (modules/connect.js) ---------- */
+.spotlight {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 2rem;
+  align-items: end;
+}
+.spotlight-greeting, .spotlight-body { grid-column: 1; }
+.connect-card {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 0.8rem 1.4rem 0.8rem 0.8rem;
+  border-radius: 1.2rem;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  animation: fade-in 500ms var(--ease);
+}
+.connect-qr { line-height: 0; }
+.connect-card .connect-qr { width: 6.6rem; height: 6.6rem; }
+.connect-qr svg { width: 100%; height: 100%; border-radius: 0.5rem; }
+.connect-text { display: grid; gap: 0.25rem; max-width: 15rem; }
+.connect-text b { font-size: 1.05rem; }
+.connect-text span { font-size: 0.9rem; color: var(--muted); }
+.connect-text small { font-size: 0.85rem; color: var(--text); opacity: 0.85; }
+/* The QR card already shows the address, so the bottom-bar copy steps aside. */
+body.has-connect-card .remote-hint { display: none; }
+
+.sheet--center .sheet-panel {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  width: min(32rem, 92vw);
+  max-height: 92vh;
+  border-radius: 1.6rem;
+  text-align: center;
+  opacity: 0;
+  translate: -50% -46%;
+  transition: translate 280ms var(--ease), opacity 280ms var(--ease);
+}
+.sheet--center.is-open .sheet-panel { opacity: 1; translate: -50% -50%; }
+.connect-qr--big { width: min(17rem, 42vh); height: min(17rem, 42vh); margin: 0 auto; }
+.connect-steps {
+  margin: 1.4rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: grid;
+  gap: 0.55rem;
+  text-align: left;
+  font-size: 1rem;
+  color: var(--muted);
+}
+.connect-steps li { counter-increment: step; display: flex; gap: 0.7rem; align-items: baseline; }
+.connect-steps li::before {
+  content: counter(step);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--surface-strong);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.connect-steps b { color: var(--text); }
+.connect-url { margin: 1rem 0 0; font-weight: 600; }
+.connect-panel .btn--ghost { margin-top: 1.4rem; }
+
+/* ---------- 8. Extension slots ----------
+   Add styles for future modules below, e.g.
+   .player-overlay { position: fixed; inset: 0; z-index: 50; ... }
+   .shelf--media .card { aspect-ratio: 2 / 3; }   (poster-style shelf)
+*/
+
+/* ---------- 9. Responsive & reduced motion ---------- */
+@media (max-width: 1000px) {
+  :root { --cols: 3; --pad-x: 2.5rem; }
+}
+@media (max-width: 700px) {
+  :root { --cols: 2; --pad-x: 1.5rem; font-size: 15px; }
+  .topbar { grid-template-columns: 1fr auto; }
+  .search { grid-column: 1 / -1; grid-row: 2; }
+  .hints { display: none; }
+  .spotlight-title { font-size: 2.2rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

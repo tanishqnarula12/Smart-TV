@@ -1,0 +1,45 @@
+/* TVX Companion overlays: the focus ring and the play/seek on-screen label.
+   Both are fixed, ignore the mouse, and only move with transform/opacity. */
+#tvx-ring {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  z-index: 2147483647 !important;
+  box-sizing: border-box !important;
+  border: 3px solid #fff !important;
+  border-radius: 10px !important;
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.55), 0 0 22px rgba(255, 255, 255, 0.35) !important;
+  pointer-events: none !important;
+  opacity: 0;
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+              width 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+              height 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+              opacity 160ms ease;
+}
+#tvx-ring.is-on { opacity: 1; }
+
+#tvx-osd {
+  position: fixed !important;
+  top: 8% !important;
+  left: 50% !important;
+  z-index: 2147483647 !important;
+  padding: 14px 26px !important;
+  border-radius: 999px !important;
+  background: rgba(10, 12, 17, 0.82) !important;
+  color: #fff !important;
+  font: 600 22px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  letter-spacing: 0.04em !important;
+  pointer-events: none !important;
+  opacity: 0;
+  transform: translate(-50%, -8px);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+#tvx-osd.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+html.tvx-no-cursor, html.tvx-no-cursor * { cursor: none !important; }
+/* One focus indicator, like a TV: hide the site's own outline while the TVX ring is showing. */
+html.tvx-ring-on :focus, html.tvx-ring-on :focus-visible { outline: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  #tvx-ring, #tvx-osd { transition: none !important; }
+}

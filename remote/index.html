@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- No zooming: double-taps on the D-pad must never zoom the page. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0c11">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TVX Remote">
+  <title>TVX Remote</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0c11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="manifest" href="/remote/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/remote-192.png">
+  <link rel="stylesheet" href="/remote/remote.css?v=dev">
+</head>
+<body>
+  <!--
+    Every button with data-key sends {"t":"key","k":"<value>"} to the TV.
+    Add data-repeat to make it auto-repeat while held.
+    To add a button, copy one and change data-key: any key that press() in
+    app.js understands will work.
+  -->
+  <header class="bar">
+    <div class="brand">TV<span>X</span> <small>Remote</small></div>
+    <button type="button" class="install" id="install-btn" hidden>Install app</button>
+    <div class="status" id="status" data-state="connecting">
+      <i class="dot"></i><span id="status-text">Connecting…</span>
+    </div>
+  </header>
+
+  <!-- What the mic hears, shown while listening. -->
+  <p class="heard" id="heard" hidden></p>
+
+  <!-- Search panel: streams what you type straight into the TV's search bar. -->
+  <form class="search" id="search" hidden autocomplete="off">
+    <input id="search-input" type="search" enterkeyhint="search" spellcheck="false"
+           autocapitalize="off" autocorrect="off" placeholder="Type to search on the TV">
+    <button type="button" class="search-close" id="search-close" aria-label="Close search">Done</button>
+  </form>
+
+  <main class="pad-wrap">
+    <div class="dpad" role="group" aria-label="Direction pad">
+      <button class="dir dir--up"    data-key="ArrowUp"    data-repeat aria-label="Up"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button class="dir dir--right" data-key="ArrowRight" data-repeat aria-label="Right"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button class="dir dir--down"  data-key="ArrowDown"  data-repeat aria-label="Down"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+      <button class="dir dir--left"  data-key="ArrowLeft"  data-repeat aria-label="Left"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="ok" data-key="Enter" aria-label="OK">OK</button>
+    </div>
+  </main>
+
+  <nav class="actions">
+    <button class="action" data-key="Back" aria-label="Back">
+      <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      <span>Back</span>
+    </button>
+    <button class="action" data-key="Home" aria-label="Home">
+      <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>
+      <span>Home</span>
+    </button>
+    <button class="action action--voice" id="voice-btn" aria-label="Voice">
+      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+      <span>Voice</span>
+    </button>
+    <button class="action" id="search-btn" data-key="Search" aria-label="Search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+      <span>Search</span>
+    </button>
+  </nav>
+
+  <!-- Media and volume keys: these work inside apps once the TVX Companion
+       extension is installed on the Chromebook (they control the video playing). -->
+  <nav class="media" aria-label="Playback">
+    <button class="media-btn" data-key="Rewind" data-repeat aria-label="Back 10 seconds">
+      <svg viewBox="0 0 24 24"><path d="M11 7l-6 5 6 5z"/><path d="M19 7l-6 5 6 5z"/></svg>
+    </button>
+    <button class="media-btn media-btn--play" data-key="PlayPause" aria-label="Play or pause">
+      <svg viewBox="0 0 24 24"><path d="M6 5l8 7-8 7z"/><path d="M17 6v12"/><path d="M20.5 6v12"/></svg>
+    </button>
+    <button class="media-btn" data-key="Forward" data-repeat aria-label="Forward 10 seconds">
+      <svg viewBox="0 0 24 24"><path d="M13 7l6 5-6 5z"/><path d="M5 7l6 5-6 5z"/></svg>
+    </button>
+    <button class="media-btn" data-key="Fullscreen" aria-label="Fullscreen">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>
+    </button>
+  </nav>
+  <nav class="volume" aria-label="Volume">
+    <button class="vol-btn" data-key="VolumeDown" data-repeat aria-label="Volume down">
+      <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 12h5"/></svg>
+    </button>
+    <button class="vol-btn" data-key="Mute" aria-label="Mute">
+      <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+    </button>
+    <button class="vol-btn" data-key="VolumeUp" data-repeat aria-label="Volume up">
+      <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 12h5M18.5 9.5v5"/></svg>
+    </button>
+  </nav>
+
+  <script src="/remote/remote.js?v=dev"></script>
+</body>
+</html>

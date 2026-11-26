@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "TVX Companion",
+  "version": "1.2.3",
+  "description": "Lets the TVX phone remote work inside every app (move, select, play/pause, seek), and always gets you back to TVX.",
+  "background": { "service_worker": "background.js" },
+  "permissions": ["tabs", "alarms", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": { "default_title": "Back to TVX" },
+  "commands": {
+    "tvx-home": {
+      "suggested_key": { "default": "Alt+Shift+H" },
+      "description": "Go back to the TVX home screen"
+    }
+  }
+}
