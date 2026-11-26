@@ -890,7 +890,7 @@
         let msg;
         try { msg = JSON.parse(raw); } catch { return; }
         // A TVX tab in the background must not react while you're in an app.
-        if (document.hidden && ['key', 'text', 'submit', 'voice', 'open', 'click', 'ptr', 'scroll'].includes(msg.t)) return;
+        if (document.hidden && ['key', 'text', 'submit', 'voice', 'open', 'click', 'ptr', 'scroll'].includes(msg.t)) return;   // 'diag' still answers
         const field = document.activeElement;
         const otherField = isTextField(field) && field !== dom.input;   // e.g. a box in Settings
         switch (msg.t) {
@@ -906,6 +906,15 @@
             else if (query()) dom.form.requestSubmit();
             break;
           case 'open': if (!hasCompanion()) openLink(msg.url); break;
+          case 'diag':   // a remote asks what TVX sees (see extension/background.js DIAGNOSTICS)
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              const d = companion.data;
+              ws.send(JSON.stringify({ t: 'diag-tvx', visible: !document.hidden, companion: hasCompanion(),
+                extVersion: document.documentElement.dataset.tvxCompanionVersion || (hasCompanion() ? 'older than 1.5.1' : null),
+                bridgeData: Object.keys(d), continueCards: document.querySelectorAll('[data-section="continue"] .card').length,
+                nowPlaying: !!d.nowPlaying, cachedContinue: (() => { try { return JSON.parse(localStorage.getItem('tvx:continue') || '[]').length; } catch { return -1; } })() }));
+            }
+            break;
           case 'click': press('Enter'); break;
           case 'remotes': showPhones(msg.n); TVX.remoteInfo.phones = msg.n | 0; break;
           case 'hello':

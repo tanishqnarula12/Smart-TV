@@ -14,6 +14,7 @@
   if (window.top !== window || location.port !== '8000') return;
   const root = document.documentElement;
   root.dataset.tvxCompanion = '1';
+  try { root.dataset.tvxCompanionVersion = chrome.runtime.getManifest().version; } catch {}
 
   // After the extension is reloaded, this page's old copy can't reach it: ignore that quietly.
   const toExtension = (msg) => { try { chrome.runtime.sendMessage(msg).catch(() => {}); } catch {} };

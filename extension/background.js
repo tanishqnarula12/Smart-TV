@@ -20,7 +20,13 @@ const WS_URL = 'ws://localhost:8000/ws?role=tv';
 const HEALTH_URL = 'http://localhost:8000/healthz';
 // YouTube only serves its TV app to TVs. Keep in sync with rules.json and tv-ua.js.
 const TV_UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36';
-const quiet = () => {};   // Chrome API calls can fail while the extension reloads; that's fine
+// Chrome API calls can fail while the extension reloads; that's fine. The last
+// few failures are kept for the diagnostic report (see DIAGNOSTICS).
+const recent = { errors: [], homes: [], saves: 0 };
+const quiet = (err) => {
+  if (err) recent.errors.push(`${new Date().toISOString().slice(11, 19)} ${String(err.message || err).slice(0, 160)}`);
+  if (recent.errors.length > 8) recent.errors.shift();
+};
 // The TVX address you actually use (localhost, penguin.linux.test, 127.0.0.1...).
 // bridge.js reports it whenever TVX is open; Home goes back to the same one.
 let tvxUrl = 'http://localhost:8000/';
@@ -185,13 +191,14 @@ function toPage(tab, msg) {
   return chrome.tabs.sendMessage(tab.id, msg).catch(() => null);
 }
 
-const REMOTE_TYPES = ['key', 'text', 'submit', 'voice', 'open', 'ptr', 'click', 'scroll'];
+const REMOTE_TYPES = ['key', 'text', 'submit', 'voice', 'open', 'ptr', 'click', 'scroll', 'diag'];
 
 async function handle(raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
   if (!REMOTE_TYPES.includes(msg.t)) return;
 
+  if (msg.t === 'diag') return sendDiagnostics();
   const tab = await activeTab();
   if (msg.t === 'open') return openLink(tab, msg.url);   // wherever you are, TVX included
   if (msg.t === 'key' && msg.k === 'Fullscreen') {
@@ -346,7 +353,8 @@ async function syncTvRule(tabId, url) {
           { header: 'sec-ch-ua-platform', operation: 'remove' },
         ],
       },
-      condition: { tabIds: [tabId], requestDomains: ['youtube.com'] },
+      // Not page loads (rules.json covers /tv): a page just leaving /tv must look like Chrome again.
+      condition: { tabIds: [tabId], requestDomains: ['youtube.com'], excludedResourceTypes: ['main_frame'] },
     }],
   });
 }
@@ -365,6 +373,7 @@ async function saveContinue(e) {
   if (!e || typeof e.key !== 'string') return;
   const { continue: list = [] } = await chrome.storage.local.get('continue');
   const rest = list.filter((x) => x.key !== e.key);
+  recent.saves++;
   const finished = e.dur > 0 && (e.pos / e.dur > 0.95 || e.dur - e.pos < 30);
   await chrome.storage.local.set({ continue: finished ? rest : [e, ...rest].slice(0, 12) });
 }
@@ -390,6 +399,8 @@ async function homeFrom(tab) {
   if (!tab) return goHome(null);
   if (isTVX(tab.url)) return;
   const info = tab.audible ? await toPage(tab, { t: 'np-info' }) : null;
+  recent.homes.push({ at: new Date().toISOString().slice(11, 19), host: hostOf(tab.url), audible: !!tab.audible, keep: info ? info.keep : null });
+  if (recent.homes.length > 5) recent.homes.shift();
   if (info && info.keep) {
     const old = await getNowPlaying();
     if (old && old.tabId !== tab.id) chrome.tabs.remove(old.tabId).catch(quiet);
@@ -488,3 +499,26 @@ chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.clear('tvx-sleep-warn').catch(quiet);
   chrome.storage.local.set({ sleepAt: null, nowPlaying: null }).catch(quiet);
 });
+
+/* ===========================================================================
+   DIAGNOSTICS
+   A phone (or any remote) sending {"t":"diag"} gets back what the extension
+   sees: its version, what Continue watching and Now playing hold, the last
+   few Home presses and errors. Only site names, never full addresses.
+   =========================================================================== */
+async function sendDiagnostics() {
+  const { continue: cw = [], nowPlaying = null, sleepAt = null } = await chrome.storage.local.get(['continue', 'nowPlaying', 'sleepAt']);
+  const tabs = await chrome.tabs.query({});
+  const report = {
+    t: 'diag-ext',
+    version: chrome.runtime.getManifest().version,
+    continue: cw.map((e) => ({ host: e.host, title: String(e.title).slice(0, 40), pos: e.pos, dur: e.dur })),
+    saves: recent.saves,
+    nowPlaying: nowPlaying && { host: nowPlaying.host, title: nowPlaying.title, playing: nowPlaying.playing },
+    sleepAt,
+    tabs: tabs.map((t) => ({ host: hostOf(t.url || ''), active: t.active, audible: !!t.audible })),
+    homes: recent.homes,
+    errors: recent.errors,
+  };
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(report));
+}

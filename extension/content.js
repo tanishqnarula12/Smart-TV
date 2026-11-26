@@ -617,8 +617,11 @@
     return { title: String(title || location.hostname).slice(0, 140), artist: String((md && md.artist) || '').slice(0, 140), artwork: /^https?:/.test(art) ? art : '' };
   }
 
-  // Music, not video: something is making sound but no video covers much of the screen.
+  // Music, not video: a music app (YouTube Music shows a big video player even
+  // for songs), or anything making sound with no video covering much of the screen.
+  const MUSIC_SITES = /(^|\.)(music\.youtube\.com|spotify\.com|jiosaavn\.com|gaana\.com|wynk\.in|soundcloud\.com|music\.apple\.com|music\.amazon\.[a-z.]+|hungama\.com|deezer\.com|tidal\.com)$/;
   function isMusicPage() {
+    if (MUSIC_SITES.test(location.hostname)) return true;
     const m = mainVideo();
     return !(m && m.coverage > 0.25 && !m.video.paused);
   }
