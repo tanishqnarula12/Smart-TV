@@ -24,6 +24,7 @@ A 10-foot TV home screen, an instant phone remote over Wi-Fi, voice search, live
 - [Project structure](#project-structure)
 - [Known limits](#known-limits)
 - [Credits](#credits)
+- [License](#license)
 
 ## What it does
 
@@ -259,3 +260,7 @@ Everything was driven end to end in real Chromium with Playwright: an emulated A
 - Brand logos from [Simple Icons](https://simpleicons.org) (CC0), recoloured white. The logos are trademarks of their owners and are used only as launcher shortcuts.
 - QR codes by [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT). *QR Code* is a registered trademark of DENSO WAVE.
 - Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).
+
+## License
+
+TVX is released under the [MIT License](LICENSE). Third-party parts keep their own licences: the brand logos (Simple Icons, CC0; the logos themselves are trademarks of their owners), `vendor/qrcode.js` (MIT) and Open-Meteo weather data (CC BY 4.0).
