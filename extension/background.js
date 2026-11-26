@@ -40,7 +40,7 @@ async function applyTvMode(tab, mode) {
   const win = await chrome.windows.get(tab.windowId);
   const { userLeftFullscreen } = await chrome.storage.session.get('userLeftFullscreen');
   if (mode === 'off') {
-    if (win.state === 'fullscreen') await chrome.windows.update(win.id, { state: 'maximized' });
+    if (win.state === 'fullscreen') await leaveFullscreen(win.id);
   } else if (!userLeftFullscreen && win.state !== 'fullscreen') {
     await chrome.windows.update(win.id, { state: 'fullscreen' });
   }
@@ -124,11 +124,27 @@ function goHome(tab) {
   return chrome.tabs.create({ url: tvxUrl });
 }
 
+// Chrome doesn't always go straight from full screen to maximised (it can stay
+// full screen), so leave full screen via "normal" first.
+async function leaveFullscreen(winId) {
+  await chrome.windows.update(winId, { state: 'normal' });
+  await chrome.windows.update(winId, { state: 'maximized' });
+}
+
+async function setWindowFullscreen(tab, on) {
+  const win = await chrome.windows.get(tab.windowId);
+  if (on && win.state !== 'fullscreen') {
+    await chrome.storage.session.set({ userLeftFullscreen: false });
+    await chrome.windows.update(win.id, { state: 'fullscreen' });
+  }
+}
+
 async function toggleFullscreen(tab) {
   const win = tab ? await chrome.windows.get(tab.windowId) : await chrome.windows.getLastFocused();
   const leaving = win.state === 'fullscreen';
   await chrome.storage.session.set({ userLeftFullscreen: leaving });
-  await chrome.windows.update(win.id, { state: leaving ? 'maximized' : 'fullscreen' });
+  if (leaving) await leaveFullscreen(win.id);
+  else await chrome.windows.update(win.id, { state: 'fullscreen' });
 }
 
 // Ask the page's content script; resolves to its reply, or null if there is no
@@ -143,7 +159,18 @@ async function handle(raw) {
   if (!['key', 'text', 'submit', 'voice'].includes(msg.t)) return;
 
   const tab = await activeTab();
-  if (msg.t === 'key' && msg.k === 'Fullscreen') return toggleFullscreen(tab);
+  if (msg.t === 'key' && msg.k === 'Fullscreen') {
+    // In an app with a video, the video fills the screen (and the window goes
+    // full screen). Elsewhere (TVX, pages without video) the window toggles.
+    if (tab && !isTVX(tab.url)) {
+      const reply = await toPage(tab, msg);
+      if (reply && reply.handled) {
+        if (reply.filled) await setWindowFullscreen(tab, true);
+        return;
+      }
+    }
+    return toggleFullscreen(tab);
+  }
   if (tab && isTVX(tab.url)) return;                 // the dashboard handles it
 
   if (msg.t === 'key' && msg.k === 'Home') return goHome(tab);
@@ -173,6 +200,7 @@ async function handle(raw) {
 
   if (!tab) return goHome(null);
   const reply = await toPage(tab, msg);
+  if (reply && reply.filled) await setWindowFullscreen(tab, true).catch(quiet);
   // No content script here (new-tab page, chrome:// pages): OK or Search brings you home.
   if (!reply && msg.t === 'key' && (msg.k === 'Enter' || msg.k === 'Search')) goHome(tab);
 }

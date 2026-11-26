@@ -7,6 +7,7 @@
                  (while a video fills the screen: Left/Right seek 10s)
      Enter (OK)  click the item under the ring (video: play/pause)
      PlayPause, Rewind, Forward   control the main video
+     Fullscreen  the video fills the whole screen (see setFill)
      VolumeUp/VolumeDown/Mute     the main video's volume
      Back        exit video fullscreen, else the previous page in this app
                  (history.back(), see goBackInPage), else TVX
@@ -383,6 +384,41 @@
     if (notCancelled && field.form) field.form.requestSubmit();
   }
 
+  /* ---------- Full screen video ----------
+     Chrome only lets a site go full screen after a real tap or click, and the
+     remote's presses don't count, so YouTube's own full-screen button can't
+     work from the phone. Instead TVX makes the video's player fill the
+     whole screen itself (and the extension puts the window in full screen).
+     ⛶ toggles it; OK on a site's full-screen button, Back or Esc work too. */
+  const FS_BUTTON = '.ytp-fullscreen-button, button[aria-label*="full screen" i], button[aria-label*="fullscreen" i], [data-uia*="fullscreen" i]';
+  let filled = null;   // the player element currently filling the screen
+
+  function playerFor(video) {
+    return video.closest('#movie_player, .html5-video-player, [data-uia="player"], .watch-video--player-view, [class*="player" i]') || video.parentElement || video;
+  }
+
+  function setFill(on) {
+    if (on) {
+      const m = mainVideo();
+      if (!m) return false;
+      filled = playerFor(m.video);
+      filled.classList.add('tvx-fill');
+      document.documentElement.classList.add('tvx-filling');
+      showOsd('⛶  Full screen · Back to exit', 1400);
+    } else {
+      if (!filled) return false;
+      filled.classList.remove('tvx-fill');
+      document.documentElement.classList.remove('tvx-filling');
+      filled = null;
+    }
+    // Players (YouTube's included) re-measure themselves on resize.
+    dispatchEvent(new Event('resize'));
+    placeRing();
+    return true;
+  }
+
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && filled) setFill(false); }, true);
+
   /* ---------- Back ----------
      Goes back from inside the page (history.back()), not with Chrome's Back
      button. Chrome's button skips every page that was opened without a real
@@ -428,7 +464,16 @@
       case 'ArrowRight': if (video && !current) { seek(video, SEEK_SECONDS); return true; } move('right'); return true;
       case 'ArrowUp':    move('up'); return true;
       case 'ArrowDown':  move('down'); return true;
+      case 'Fullscreen':
+        if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return { handled: true, filled: false }; }
+        if (filled) { setFill(false); return { handled: true, filled: false }; }
+        if (setFill(true)) return { handled: true, filled: true };
+        return false;                                    // no video here: background toggles the window
       case 'Enter':
+        if (alive() && current.el.matches(FS_BUTTON)) {  // the site's own full-screen button
+          if (filled) setFill(false); else setFill(true);
+          return { handled: true, filled: !!filled };
+        }
         if (alive()) { current.el.click(); return true; }
         if (video) { togglePlay(video); return true; }
         move('down');
@@ -440,6 +485,7 @@
       case 'VolumeDown': { const m = mainVideo(); if (m) changeVolume(m.video, -0.1); else showOsd('No video playing'); return true; }
       case 'Mute':       { const m = mainVideo(); if (m) changeVolume(m.video, 0); else showOsd('No video playing'); return true; }
       case 'Back':
+        if (filled) { setFill(false); return true; }
         if (current) { current = null; placeRing(); }
         if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
         return goBackInPage();
@@ -454,8 +500,8 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     hideCursor();
-    let handled = false;
-    try { handled = handle(msg); } catch (err) { console.warn('[TVX]', err); }
-    reply({ handled });
+    let result = false;
+    try { result = handle(msg); } catch (err) { console.warn('[TVX]', err); }
+    reply(typeof result === 'object' && result ? result : { handled: !!result });
   });
 })();

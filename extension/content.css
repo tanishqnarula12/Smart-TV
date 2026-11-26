@@ -37,6 +37,28 @@
 #tvx-osd.is-on { opacity: 1; transform: translate(-50%, 0); }
 
 html.tvx-no-cursor, html.tvx-no-cursor * { cursor: none !important; }
+
+/* Full screen video without the Fullscreen API: the player covers the window. */
+.tvx-fill {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  transform: none !important;
+  z-index: 2147483646 !important;
+  background: #000 !important;
+}
+.tvx-fill video {
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+}
+html.tvx-filling, html.tvx-filling body { overflow: hidden !important; }
 /* One focus indicator, like a TV: hide the site's own outline while the TVX ring is showing. */
 html.tvx-ring-on :focus, html.tvx-ring-on :focus-visible { outline: none !important; }
 

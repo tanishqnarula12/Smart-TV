@@ -151,7 +151,7 @@ HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), everything else is a
 | Voice | | Speak a command (see below) |
 | ⏪ ⏯ ⏩ | | Play/pause and ±10 s on the video playing in an app; OK or ⏩ presses an ad's **Skip** button |
 | 🔉 🔇 🔊 | | Volume of the video playing in an app |
-| ⛶ | | Toggle full-screen TV mode |
+| ⛶ | | In an app: the video fills the whole screen (Back, ⛶ or Esc to exit). Elsewhere: toggle full-screen TV mode |
 
 ### Voice commands
 
@@ -197,6 +197,7 @@ Inside other sites the extension uses the same algorithm with two extra rules th
 - Keeps its own WebSocket to the server while you're inside apps. Chrome stops idle extension workers after 30 s, so it sends a heartbeat every 20 s and an alarm revives it if needed.
 - **Quiet reconnects:** Chrome logs every failed WebSocket attempt on `chrome://extensions`, but a failed `fetch` is silent, so it checks `/healthz` first and backs off (1.5 s → 1 min) while the server is away, waiting a little longer after a restart because ChromeOS's port forwarder needs a moment to see the new server. It only connects once TVX has been opened.
 - **Back that stays in the app.** Chrome's Back button skips every page opened without a real tap, and pages opened with the remote never have one, so it would jump straight past YouTube to TVX. The extension goes back from inside the page (`history.back()`, which isn't subject to that rule) and only falls back to TVX when there's nothing earlier in the tab. Home: the TVX address you actually use.
+- **Full-screen video from the remote.** Chrome only grants a site full screen after a real tap or click, which the remote can't provide, so YouTube's own full-screen button can't work from the phone. Instead ⛶ (or OK on the site's full-screen button) makes the video's player cover the window with CSS, nudges the player to re-measure itself, and puts the window in full screen. Back, ⛶ or Esc restore it.
 - **Skip ads:** watches the player for the site's own Skip button (twice a second, only while a video is on screen) and presses it, or shows *"Ad · press OK to skip"*. It reports *Ad skipped* only if the button actually went away, and never seeks through an ad the site doesn't let you skip. Voice phrases it can't handle in the page ("open Netflix") are handed to TVX as `#voice=…`.
 - TV mode: makes the **window** full screen (stays on across page loads, unlike the page Fullscreen API), hides the cursor while the remote is in use and hides the site's own focus outline so there's only one ring.
 
