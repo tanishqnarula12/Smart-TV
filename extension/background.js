@@ -43,6 +43,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     // TVX just loaded, so its server is up: start using the remote (and connect now).
     chrome.storage.session.set({ tvxInUse: true }).then(() => { retry = 0; connect(); }, quiet);
     if (tab) applyTvMode(tab, msg.tvMode).catch(quiet);
+    refreshLanIp().catch(quiet);                   // TVX (re)loaded: the network may have changed
     return;
   }
   if (msg.cw) { saveContinue(msg.cw).catch(quiet); return; }
@@ -64,6 +65,7 @@ async function runCommand(cmd, tab) {
   if ('sleep' in cmd) return setSleep(Number(cmd.sleep) || 0);
   if (cmd.np) return nowPlayingCommand(cmd);
   if (cmd.clearContinue) return chrome.storage.local.set({ continue: [] });
+  if (cmd.refreshIp) return refreshLanIp();
 }
 
 /* TV mode: whenever TVX opens, make its window full screen (no tabs, address
@@ -143,7 +145,10 @@ try { Promise.resolve(chrome.alarms.create('tvx-keepalive', { periodInMinutes: 1
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'tvx-sleep') goToSleep().catch(quiet);
   else if (alarm.name === 'tvx-sleep-warn') warnSleep().catch(quiet);
-  else if (!retryTimer) connect();
+  else {
+    if (!retryTimer) connect();
+    refreshLanIp().catch(quiet);                   // once a minute: Wi-Fi may have changed
+  }
 });
 connect();
 
@@ -501,6 +506,29 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 /* ===========================================================================
+   PHONE ADDRESS
+   The phone remote needs the Chromebook's address on the Wi-Fi (or hotspot).
+   TVX's server runs in the Linux container, which only sees ChromeOS's
+   internal network, so the extension (running on ChromeOS itself) reads the
+   real one and hands it to TVX (bridge.js -> lanIp), which draws the QR code
+   from it. Checked whenever TVX loads, when it says the network came back,
+   and once a minute.
+   =========================================================================== */
+const INTERNAL_IP = /^(127\.|169\.254\.|0\.|100\.115\.9[23]\.)/;   // loopback, link-local, ChromeOS-internal
+async function refreshLanIp() {
+  if (!chrome.system || !chrome.system.network) return;
+  const list = await chrome.system.network.getNetworkInterfaces();
+  const v4 = list.filter((i) => /^\d+\.\d+\.\d+\.\d+$/.test(i.address) && !INTERNAL_IP.test(i.address));
+  // Wi-Fi and Ethernet first (wlan0, eth0, en0...), then anything else (USB tethering...).
+  const rank = (i) => (/^(wlan|wl|mlan|eth|en)/.test(i.name) ? 0 : 1);
+  v4.sort((a, b) => rank(a) - rank(b));
+  const ip = v4.length ? v4[0].address : null;
+  const { lanIp = null } = await chrome.storage.local.get('lanIp');
+  if (ip !== lanIp) await chrome.storage.local.set({ lanIp: ip });
+}
+refreshLanIp().catch(quiet);
+
+/* ===========================================================================
    DIAGNOSTICS
    A phone (or any remote) sending {"t":"diag"} gets back what the extension
    sees: its version, what Continue watching and Now playing hold, the last
@@ -516,6 +544,7 @@ async function sendDiagnostics() {
     saves: recent.saves,
     nowPlaying: nowPlaying && { host: nowPlaying.host, title: nowPlaying.title, playing: nowPlaying.playing },
     sleepAt,
+    lanIp: (await chrome.storage.local.get('lanIp')).lanIp || null,
     tabs: tabs.map((t) => ({ host: hostOf(t.url || ''), active: t.active, audible: !!t.audible })),
     homes: recent.homes,
     errors: recent.errors,

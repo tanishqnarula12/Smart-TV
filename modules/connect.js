@@ -6,7 +6,9 @@
        no phone is connected (it disappears once one connects).
      - A large QR panel: Settings → "Connect a phone", or say "connect phone".
    The QR library (vendor/qrcode.js, MIT) is only loaded when a code is shown.
-   The address comes from server.py (--public-host), via TVX.remoteInfo.
+   The address is worked out by app.js every time TVX loads (TVX.remoteInfo,
+   see "The phone's address" there): it's never fixed, so the code always
+   matches the network the Chromebook is on now.
    ========================================================================= */
 (() => {
   'use strict';
@@ -103,7 +105,7 @@
       }
 
       function open() {
-        if (!(tvx.remoteInfo && tvx.remoteInfo.url)) { tvx.toast('Start TVX with ./deploy.sh to get the phone address'); return; }
+        if (!(tvx.remoteInfo && tvx.remoteInfo.url)) { tvx.toast('Can’t find this TV’s Wi-Fi address yet. Install TVX Companion, or open TVX at its IP address', 4000); return; }
         while (document.querySelector('.sheet.is-open')) { if (!tvx.back.closeTop()) break; }
         clearTimeout(closeTimer);
         paint(tvx.remoteInfo.url);

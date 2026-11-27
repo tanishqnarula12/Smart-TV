@@ -120,10 +120,9 @@ Tiny JSON over one WebSocket (`/ws`):
 | phone | `{"t":"open","url":"https://youtu.be/…"}` | *Send link* / Share menu: open this link on the TV |
 | phone | `{"t":"ptr","dx":4,"dy":-2}` · `{"t":"click"}` · `{"t":"scroll","dy":120}` | Touchpad *Mouse* mode: move the pointer, click, scroll |
 | server | `{"t":"tvs","n":1}` / `{"t":"remotes","n":1}` | How many TVs / phones are connected |
-| server | `{"t":"hello","remote":"http://…/remote"}` | The phone address, so the TV can show the QR code |
 | extension | `{"t":"hb"}` | Heartbeat that keeps Chrome's extension worker alive (not relayed) |
 
-HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), `/media/index.json` and `/media/f/<id>` (your videos and music, with Range requests for seeking; **only answered for the TV itself**, i.e. requests from `localhost`, so other devices on the Wi-Fi get `403`), everything else is a static file.
+HTTP: `/` (TV), `/remote/` (phone), `/healthz` (204 if up), `/api/remote-info` (where phones can reach the server, see [The phone's address](#the-phones-address)), `/media/index.json` and `/media/f/<id>` (your videos and music, with Range requests for seeking; **only answered for the TV itself**, i.e. requests from `localhost`, so other devices on the Wi-Fi get `403`), everything else is a static file.
 
 Between TVX and the extension (same tab, `window.postMessage`): TVX sends `{tvxCmd:{…}}` (`sleep`, `np`, `fillNext`, `clearContinue`), the extension's `bridge.js` answers with `{tvxData:{continue, nowPlaying, sleepAt}}` whenever they change.
 
@@ -134,7 +133,7 @@ Between TVX and the extension (same tab, `window.postMessage`): TVX sends `{tvxC
 1. **Get the code onto the Chromebook.** Either clone it inside the Linux terminal:
    ```bash
    git clone https://github.com/tanishqnarula12/Smart-TV.git ~/tvx
-   cd ~/tvx && python3 server.py --public-host <chromebook-wifi-ip>
+   cd ~/tvx && python3 server.py
    ```
    or develop on another machine and deploy over SSH: add a host entry to `~/.ssh/config`
    ```sshconfig
@@ -143,17 +142,17 @@ Between TVX and the extension (same tab, `window.postMessage`): TVX sends `{tvxC
        User <your-linux-username>
        Port 8022
    ```
-   then run `./deploy.sh` (or `./deploy.sh --autostart` once, to start it automatically from then on).
+   then run `./deploy.sh` (or `./deploy.sh --autostart` once, to start it automatically from then on). If the Chromebook later gets another IP (a different Wi-Fi, a phone hotspot), only this `HostName` needs changing, for deploying; TVX itself finds the new address on its own. Adding `HostKeyAlias tvx` to the entry stops SSH from asking about the host key again each time the IP changes.
 2. **Open TVX on the Chromebook:** `http://localhost:8000` in Chrome. Optionally install it as an app from the Chrome menu (*Install TVX*), and set Chrome to open it on startup.
 3. **Let the phone in:** ChromeOS *Settings → About ChromeOS → Developers → Linux development environment → Port forwarding → Add* `8000`, TCP, switched on.
-4. **Connect the phone:** scan the QR code on the TV (or open `http://<chromebook-wifi-ip>:8000/remote`). Keep it with Chrome ⋮ → *Add to Home screen*.
+4. **Connect the phone:** scan the QR code on the TV (or type the address shown under it). Keep it with Chrome ⋮ → *Add to Home screen*. The address is worked out every time TVX loads, so after switching networks just reload TVX (or come back to it from an app).
 5. **Install the TVX Companion extension** (remote inside apps, full-screen TV mode): `chrome://extensions` → *Developer mode* → *Load unpacked* → pick `Linux files/tvx/extension`. After updating the code, click its reload icon.
 6. **One-tap voice and the Share menu (optional):** Android Chrome only lets web pages use the microphone, and only installs them as real apps, on secure addresses. On the phone open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, add `http://<chromebook-wifi-ip>:8000`, enable, relaunch, then install the remote (*Install app*, or ⋮ → *Install app*). Without this, the Voice button falls back to your keyboard's mic, and *Send link* (paste a link) replaces the Share menu; both work anywhere.
 7. **Weather:** allow location once on the TV, or type a city in *Settings → Weather*.
 8. **Your videos and music (optional):** in the Chromebook's **Files** app, right-click **Downloads** (or a USB drive) → **Share with Linux**. Anything you put in *Linux files* shows up too. The *On this device* row shows a tip until there's something to play.
 9. **YouTube's TV app, first time:** the YouTube tile opens YouTube's TV interface. The first time, pick **Watch as guest**, or **Sign in with your phone** (scan the code with your phone, no typing). Prefer the website? *Settings → YouTube → Website*.
 
-After updating the code, click the reload icon on **TVX Companion** in `chrome://extensions` (it should say version 1.5.0).
+After updating the code, click the reload icon on **TVX Companion** in `chrome://extensions` (it should say version 1.6.0).
 
 > 💡 Reserve the Chromebook's IP in your router (DHCP reservation) so the phone address never changes.
 
@@ -248,6 +247,17 @@ The TV app drives itself with arrow keys, Enter and Escape, so inside it the ext
 - **Continue watching** (`watch.js`): every 5 s, if the biggest video on the page is playing, longer than 2 minutes and covers at least a fifth of the screen (so muted hover previews and trailers don't count), it notes the position; after 20 s of watching it saves every 15 s, and again on pause, tab switch or leaving the page. YouTube titles come from YouTube's oEmbed endpoint (the page title lags behind when YouTube switches videos, and the TV app's title is always *"YouTube on TV"*); ads are skipped over (the website's `.ad-showing`, the TV app's ad bar). The newest 12 are kept in `chrome.storage`; a video watched to the last 30 s or 95 % drops off.
 - **Now playing:** on Home, the extension asks the page whether it's playing sound with no big video on screen (`chrome.tabs` reports *audible*). If so, the tab stays, TVX opens next to it, and the song comes from the page's Media Session metadata. ⏯ from TVX toggles the page's media element or, for players that keep theirs out of the page (Spotify), presses their own Play/Pause button. A video starting with sound in another tab pauses it, and at most one music tab is kept.
 - **Sleep timer:** `chrome.alarms` in the extension, so it keeps counting while you watch something; at the end every tab's media is paused and TVX opens on `#sleep` (a black screen). Without the extension it only runs while TVX is on screen.
+
+### The phone's address
+
+Nothing in TVX contains an IP address. Every time the TV page loads, the network comes back (`online`), or TVX returns from an app, `app.js` works out where phones can reach it and the QR code is drawn from that, in the browser:
+
+1. **TVX opened at a real address** (`http://10.77.19.92:8000`): that same address.
+2. **TVX opened at `localhost`** (the normal case on the Chromebook):
+   - a `--public-host` / `TVX_PUBLIC_HOST` given to the server on purpose (optional; `deploy.sh` no longer sets one);
+   - else the Chromebook's Wi-Fi or hotspot address from **TVX Companion**, which reads ChromeOS's network interfaces (`chrome.system.network`), skipping loopback, link-local and ChromeOS-internal ones. It's checked when TVX loads, when it says the network came back, and once a minute;
+   - else `GET /api/remote-info` → `{"url","ip","port","source"}`: the server's own address on the network (the interface its default route uses). That works when the server runs on a normal computer, but not on the Chromebook, where it runs in the Linux container and only has ChromeOS's internal `100.115.92.x` address, which phones can't reach, so it's never offered. As a last resort, the server offers the address phones on the Wi-Fi used to reach it in the last 10 minutes.
+3. **Nothing found:** no address and no QR code, rather than a wrong one.
 
 ### On this device
 
@@ -346,6 +356,7 @@ Items with `media: true` become picture cards; give one `action(item)` to run co
 - **Continue watching** only knows what's watched in this Chrome with the extension; Netflix and others show the title without a picture (they don't publish one in the page) and resume from their own saved position.
 - **On this device has no thumbnails** and can only play what Chrome can decode (MP4/H.264, WebM, MP3, AAC, Opus, FLAC, WAV; not AVI, WMV or most MKVs with AC3/DTS sound).
 - **Sleep turns the screen black, not the TV off.** ChromeOS switches the display off after its own idle time (*Settings → Device → Power*), and most TVs then go to standby when the signal stops.
+- **On the Chromebook, the phone address at `localhost` comes from TVX Companion** (the Linux side can't see the Wi-Fi). Without the extension, TVX shows it only after a phone has connected in the last 10 minutes, or if you open TVX at `http://<chromebook-ip>:8000`.
 - The server needs the Chromebook's Linux to be running (open the Terminal once after a reboot if Linux doesn't start on its own).
 - One-tap voice needs the one-time Chrome flag on the phone (see Setup); keyboard dictation works without it.
 

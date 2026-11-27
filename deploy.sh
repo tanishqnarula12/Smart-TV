@@ -4,7 +4,9 @@
 #   ./deploy.sh --autostart  same, and install it as a systemd user service on the
 #                            Chromebook so it starts by itself whenever Linux starts
 #                            (remove later: ssh tvx systemctl --user disable --now tvx)
-# Uses the `tvx` host from ~/.ssh/config.
+# Uses the `tvx` host from ~/.ssh/config. If the Chromebook's IP changes (another
+# Wi-Fi, a phone hotspot), update its HostName there; nothing in TVX needs it:
+# the TV works out the phone-remote address and QR code by itself.
 #
 # Dependencies: none. server.py uses only Python's standard library (Python 3.8+,
 # the container has 3.11), so there is no pip or apt step.
@@ -13,7 +15,7 @@ cd "$(dirname "$0")"
 PORT="${TVX_PORT:-8000}"
 AUTOSTART=0
 [ "${1:-}" = "--autostart" ] && AUTOSTART=1
-# The Chromebook's Wi-Fi IP is the one ~/.ssh/config uses for `tvx`.
+# Only used for the summary printed at the end.
 IP=$(ssh -G tvx | awk '/^hostname /{print $2}')
 VERSION=$(date +%s)
 
@@ -28,14 +30,16 @@ ssh -T tvx "sed -i 's/?v=[A-Za-z0-9]*\"/?v=$VERSION\"/g' ~/tvx/index.html ~/tvx/
 
 # (Re)start the server. If the tvx systemd user service is installed (see
 # --autostart), restart that; otherwise run server.py in the background.
-ssh -T tvx PORT="$PORT" IP="$IP" AUTOSTART="$AUTOSTART" 'bash -s' <<'REMOTE'
+ssh -T tvx PORT="$PORT" AUTOSTART="$AUTOSTART" 'bash -s' <<'REMOTE'
 set -e
 command -v python3 >/dev/null || { echo "python3 is missing: sudo apt install -y python3"; exit 1; }
 UNIT=~/.config/systemd/user/tvx.service
 pkill -f "http.server $PORT" 2>/dev/null || true      # the original plain web server
 pkill -f "python3 server.py" 2>/dev/null || true      # a background copy from an earlier deploy
 
-if [ "$AUTOSTART" = 1 ]; then
+# The service is (re)written on --autostart, and on every deploy once it exists,
+# so an old one never keeps stale settings (earlier versions fixed the IP in it).
+if [ "$AUTOSTART" = 1 ] || [ -f "$UNIT" ]; then
   mkdir -p ~/.config/systemd/user
   cat > "$UNIT" <<EOF_UNIT
 [Unit]
@@ -44,7 +48,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=%h/tvx
-ExecStart=/usr/bin/python3 %h/tvx/server.py --port $PORT --bind 0.0.0.0 --public-host $IP
+ExecStart=/usr/bin/python3 %h/tvx/server.py --port $PORT --bind 0.0.0.0
 Restart=always
 RestartSec=2
 
@@ -52,7 +56,7 @@ RestartSec=2
 WantedBy=default.target
 EOF_UNIT
   systemctl --user daemon-reload
-  systemctl --user enable tvx.service >/dev/null 2>&1
+  if [ "$AUTOSTART" = 1 ]; then systemctl --user enable tvx.service >/dev/null 2>&1; fi
 fi
 
 if [ -f "$UNIT" ] && systemctl --user is-enabled tvx.service >/dev/null 2>&1; then
@@ -61,7 +65,7 @@ if [ -f "$UNIT" ] && systemctl --user is-enabled tvx.service >/dev/null 2>&1; th
 else
   for _ in $(seq 20); do ss -ltn | grep -q ":$PORT " || break; sleep 0.1; done
   cd ~/tvx
-  setsid nohup python3 server.py --port "$PORT" --bind 0.0.0.0 --public-host "$IP" >~/tvx/.server.log 2>&1 </dev/null &
+  setsid nohup python3 server.py --port "$PORT" --bind 0.0.0.0 >~/tvx/.server.log 2>&1 </dev/null &
   how="background process (run ./deploy.sh again after a restart, or use --autostart)"
 fi
 
@@ -79,7 +83,7 @@ cat <<EOF
 
 Deployed.
   TV (ChromeOS Chrome):  http://localhost:$PORT
-  Phone remote:          http://$IP:$PORT/remote   (or scan the QR code on the TV)
+  Phone remote:          http://$IP:$PORT/remote   (the TV shows the current address and QR code)
 
 Phone can't connect? Forward the port once on the Chromebook:
   Settings -> About ChromeOS -> Developers -> Linux development environment

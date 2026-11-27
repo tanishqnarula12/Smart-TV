@@ -838,7 +838,7 @@
     companion,                            // the TVX Companion extension (see CORE)
     tvApps,                               // true when YouTube's TV app is used
     playing: false,                       // a module sets this while it plays video (no screensaver)
-    remoteInfo: { url: '', phones: 0 },   // phone-remote address + how many phones are connected
+    remoteInfo: { url: '', source: '', phones: 0 },   // phone-remote address (and where it came from) + phones connected
     search: (text, engineId) => {
       if (engineId) return webSearch(engineId, text);
       dom.input.value = text;
@@ -912,18 +912,11 @@
               ws.send(JSON.stringify({ t: 'diag-tvx', visible: !document.hidden, companion: hasCompanion(),
                 extVersion: document.documentElement.dataset.tvxCompanionVersion || (hasCompanion() ? 'older than 1.5.1' : null),
                 bridgeData: Object.keys(d), continueCards: document.querySelectorAll('[data-section="continue"] .card').length,
-                nowPlaying: !!d.nowPlaying, cachedContinue: (() => { try { return JSON.parse(localStorage.getItem('tvx:continue') || '[]').length; } catch { return -1; } })() }));
+                nowPlaying: !!d.nowPlaying, remoteUrl: TVX.remoteInfo.url, remoteFrom: TVX.remoteInfo.source, cachedContinue: (() => { try { return JSON.parse(localStorage.getItem('tvx:continue') || '[]').length; } catch { return -1; } })() }));
             }
             break;
           case 'click': press('Enter'); break;
           case 'remotes': showPhones(msg.n); TVX.remoteInfo.phones = msg.n | 0; break;
-          case 'hello':
-            TVX.remoteInfo.url = msg.remote || '';
-            if (hint && msg.remote) {
-              hint.dataset.url = msg.remote;
-              hint.querySelector('b').textContent = String(msg.remote).replace(/^https?:\/\//, '');
-            }
-            break;
         }
         emit('remote', msg);
       };
@@ -941,11 +934,58 @@
         };
       };
 
+      /* ---- The phone's address (shown at the bottom and as the QR code) ----
+         Never fixed in the code: it's worked out every time TVX loads, when
+         the network comes back, and when TVX comes back from an app.
+           1. TVX opened at an address phones can use (http://10.77.19.92:8000):
+              that address.
+           2. Opened at localhost (on the Chromebook itself):
+                - a --public-host set on the server on purpose;
+                - else the Chromebook's Wi-Fi address from TVX Companion (the
+                  server, inside Linux, can't see it);
+                - else what the server finds (/api/remote-info: its own
+                  address on a normal computer, or the one phones last used).
+           3. Nothing found: no address and no QR code, never a wrong one. */
+      const LOCAL_HOST = /^(localhost|127(\.\d+){3}|\[?::1\]?|penguin|.*\.linux\.test)$/i;
+      const port = location.port ? ':' + location.port : '';
+      function setRemoteUrl(url, source) {
+        TVX.remoteInfo.source = source;
+        if (url === TVX.remoteInfo.url) return;
+        TVX.remoteInfo.url = url;
+        if (hint) {
+          hint.dataset.url = url;
+          hint.querySelector('b').textContent = url.replace(/^https?:\/\//, '');
+          hint.hidden = !url || TVX.remoteInfo.phones > 0;
+        }
+        emit('remote', { t: 'hello', remote: url });   // modules/connect.js redraws the QR code
+      }
+      let resolving = 0;
+      async function resolveRemoteUrl() {
+        const run = ++resolving;
+        if (!LOCAL_HOST.test(location.hostname)) {
+          setRemoteUrl(`http://${location.hostname}${port}/remote`, 'address bar');
+          return;
+        }
+        let server = null;
+        try { server = await (await fetch('/api/remote-info', { cache: 'no-store' })).json(); } catch { /* plain web server */ }
+        if (run !== resolving) return;                 // a newer check started meanwhile
+        const lan = companion.data.lanIp;
+        if (server && server.source === 'explicit') setRemoteUrl(server.url, 'server setting');
+        else if (lan) setRemoteUrl(`http://${lan}${port}/remote`, 'TVX Companion');
+        else if (server && server.url) setRemoteUrl(server.url, 'server ' + server.source);
+        else setRemoteUrl('', '');
+      }
+      on('companion', (data) => { if ('lanIp' in data) resolveRemoteUrl(); });
+      addEventListener('online', () => { companion.send({ refreshIp: true }); resolveRemoteUrl(); });
+
       // When TVX comes back from an app (or the tab wakes up), make sure the link is live.
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && (!ws || ws.readyState > WebSocket.OPEN)) { retry = 0; connect(); }
+        if (document.hidden) return;
+        if (!ws || ws.readyState > WebSocket.OPEN) { retry = 0; connect(); }
+        resolveRemoteUrl();
       });
       connect();
+      resolveRemoteUrl();
     },
   });
 

@@ -4,7 +4,7 @@
      - marks <html data-tvx-companion="1"> so TVX knows the extension is here;
      - remembers this TVX address for Home and passes on TV mode / ad skipping;
      - hands TVX what the extension keeps (Continue watching, the music left
-       playing, the sleep timer) as {tvxData: {...}} window messages, now and
+       playing, the sleep timer, the Chromebook's Wi-Fi address) as {tvxData: {...}} window messages, now and
        whenever it changes;
      - passes TVX's requests ({tvxCmd: {...}}, e.g. {sleep: 30}) to
        background.js.
@@ -28,11 +28,11 @@
   new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-tv-mode', 'data-auto-skip'] });
 
   /* ---- Extension -> TVX ---- */
-  const KEYS = ['continue', 'nowPlaying', 'sleepAt'];
+  const KEYS = ['continue', 'nowPlaying', 'sleepAt', 'lanIp'];
   const post = (data) => postMessage({ tvxData: data }, location.origin);
   try {
     chrome.storage.local.get(KEYS).then((v) => {
-      post({ continue: v.continue || [], nowPlaying: v.nowPlaying || null, sleepAt: v.sleepAt || null });
+      post({ continue: v.continue || [], nowPlaying: v.nowPlaying || null, sleepAt: v.sleepAt || null, lanIp: v.lanIp || null });
     }, () => {});
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;

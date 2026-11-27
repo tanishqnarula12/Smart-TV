@@ -13,6 +13,7 @@ Routes
     /ws?role=tv      WebSocket for the dashboard
     /ws?role=remote  WebSocket for phone remotes
     /healthz         204 if the server is up (used by the extension)
+    /api/remote-info    where phones can reach this server (see remote_info)
     /media/index.json   videos and music found on this device ("On this device" row)
     /media/f/<id>       one of those files, with Range support so the player can seek
     The /media routes only answer the TV itself (localhost), never other
@@ -80,7 +81,9 @@ MEDIA_SKIP = {"node_modules", "__pycache__", "venv", "site-packages", "Trash"}
 CHUNK = 256 * 1024
 media_cache = {"at": 0.0, "items": [], "paths": {}, "roots": []}
 
-REMOTE_URL = ""   # set from --public-host; shown on the TV
+PORT = 8000
+PUBLIC_HOST = ""  # optional --public-host: the address phones should use, if you want to fix it
+last_seen = {"host": "", "at": 0.0}   # the address the last phone on the Wi-Fi used to reach us
 closing = set()   # connections we've already said goodbye to (never send them anything else)
 tvs = set()       # StreamWriters of connected dashboards
 remotes = set()   # StreamWriters of connected phone remotes
@@ -128,6 +131,12 @@ async def serve_file(writer, method, path, headers, local=False):
     # logged as an error on chrome://extensions.
     if path == "/healthz":
         respond(writer, "204 No Content", {**conn, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
+        return keep_alive
+
+    if path == "/api/remote-info":
+        body = json.dumps(remote_info(), separators=(",", ":")).encode()
+        respond(writer, "200 OK", {**conn, "Content-Type": "application/json", "Cache-Control": "no-store"}, body,
+                head_only=(method == "HEAD"))
         return keep_alive
 
     if path.startswith("/media/"):
@@ -376,9 +385,6 @@ async def websocket(reader, writer, headers, role):
 
     mine, others = (tvs, remotes) if role == "tv" else (remotes, tvs)
     mine.add(writer)
-    if role == "tv" and REMOTE_URL:
-        # Tell the dashboard where phones should go, so it can show the address on screen.
-        send_all({writer}, json.dumps({"t": "hello", "remote": REMOTE_URL}, separators=(",", ":")))
     announce()
     log(f"{role} connected    ({len(tvs)} tv, {len(remotes)} remote)")
     try:
@@ -433,7 +439,10 @@ async def handle(reader, writer):
                 role = parse_qs(url.query).get("role", ["remote"])[0]
                 await websocket(reader, writer, headers, "tv" if role == "tv" else "remote")
                 return
-            if not await serve_file(writer, method, url.path, headers, is_local(writer)):
+            local = is_local(writer)
+            if not local:
+                note_phone_address(headers.get("host", ""))
+            if not await serve_file(writer, method, url.path, headers, local):
                 await writer.drain()
                 return
             await writer.drain()
@@ -448,15 +457,61 @@ def log(msg):
     print(msg, flush=True)
 
 
-def lan_ips():
-    ips = set()
+# ----------------------------------------------------- phone address ----
+# Where can a phone reach this server? Nothing is fixed in the code: TVX asks
+# /api/remote-info whenever it loads (and when the network comes back), and
+# draws the QR code from the answer. In order:
+#   explicit  --public-host / TVX_PUBLIC_HOST, if you set one
+#   detected  this machine's own address on the network (the route it would
+#             use), when that's an address phones can reach
+#   seen      the address phones on the Wi-Fi used in the last 10 minutes
+# On a Chromebook the server runs in the Linux container, whose only address
+# is ChromeOS's internal 100.115.92.x network: phones can't reach that, so
+# it's never offered. There the TVX Companion extension, which runs on the
+# ChromeOS side, tells TVX the Chromebook's Wi-Fi address instead.
+
+def reachable(ip):
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("10.255.255.255", 1))
-            ips.add(s.getsockname()[0])
+        a = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    return not (a.is_loopback or a.is_link_local or a.is_unspecified or a.is_multicast
+                or a in ipaddress.IPv4Network("100.115.92.0/23"))   # ChromeOS-internal (Linux, Android)
+
+
+def detect_ip():
+    """This machine's address on the network: the one its default route uses."""
+    found = []
+    for probe in ("10.255.255.255", "192.168.255.255", "172.31.255.255", "8.8.8.8"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((probe, 1))                   # UDP: nothing is sent, it only picks a route
+                found.append(s.getsockname()[0])
+        except OSError:
+            pass
+    try:
+        found += [ai[4][0] for ai in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
     except OSError:
         pass
-    return sorted(ips)
+    return next((ip for ip in found if reachable(ip)), "")
+
+
+def note_phone_address(host_header):
+    host = host_header.rsplit(":", 1)[0].strip("[]") if host_header else ""
+    if reachable(host):
+        last_seen.update(host=host, at=time.monotonic())
+
+
+def remote_info():
+    if PUBLIC_HOST:
+        ip, source = PUBLIC_HOST, "explicit"
+    elif detect_ip():
+        ip, source = detect_ip(), "detected"
+    elif last_seen["host"] and time.monotonic() - last_seen["at"] < 600:
+        ip, source = last_seen["host"], "seen"
+    else:
+        return {"url": None, "ip": None, "port": PORT, "source": None}
+    return {"url": f"http://{ip}:{PORT}/remote", "ip": ip, "port": PORT, "source": source}
 
 
 async def main():
@@ -464,20 +519,20 @@ async def main():
     ap.add_argument("--port", type=int, default=int(os.environ.get("TVX_PORT", 8000)))
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--public-host", default=os.environ.get("TVX_PUBLIC_HOST", ""),
-                    help="the Chromebook's Wi-Fi IP, shown on the TV as the phone-remote address")
+                    help="optional: always show this address for the phone remote (normally it's found automatically)")
     ap.add_argument("--media", action="append", default=[], metavar="DIR",
                     help="another folder to look for videos and music in (can be repeated)")
     args = ap.parse_args()
     MEDIA_DIRS.extend(args.media)
 
-    global REMOTE_URL
-    if args.public_host:
-        REMOTE_URL = f"http://{args.public_host}:{args.port}/remote"
+    global PORT, PUBLIC_HOST
+    PORT, PUBLIC_HOST = args.port, args.public_host.strip()
 
     server = await asyncio.start_server(handle, args.bind, args.port, reuse_address=True, limit=16384)
     log(f"TVX serving {ROOT} on http://{args.bind}:{args.port}")
-    for ip in lan_ips():
-        log(f"  container address: http://{ip}:{args.port}  (remote: /remote)")
+    info = remote_info()
+    log(f"  phone remote: {info['url']} ({info['source']})" if info["url"]
+        else "  phone remote: address shown on the TV (found by TVX Companion on a Chromebook)")
     loop = asyncio.get_running_loop()
     loop.create_task(keepalive())
 
