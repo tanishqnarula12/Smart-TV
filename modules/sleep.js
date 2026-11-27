@@ -95,6 +95,7 @@
         if (!asleep) return false;
         asleep = false;
         tvx.sleeping = false;
+        tvx.companion.send({ awake: true });           // the extension keeps the display on again
         screen.classList.remove('is-on');
         setTimeout(() => { screen.hidden = true; }, 600);
         return true;

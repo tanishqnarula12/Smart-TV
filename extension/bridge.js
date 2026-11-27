@@ -23,9 +23,10 @@
     tvxOrigin: location.origin,
     tvMode: root.dataset.tvMode || 'on',
     autoSkip: root.dataset.autoSkip || 'on',
+    keepAwake: root.dataset.keepAwake || 'on',
   });
   report();
-  new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-tv-mode', 'data-auto-skip'] });
+  new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-tv-mode', 'data-auto-skip', 'data-keep-awake'] });
 
   /* ---- Extension -> TVX ---- */
   const KEYS = ['continue', 'nowPlaying', 'sleepAt', 'lanIp'];

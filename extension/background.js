@@ -44,6 +44,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     chrome.storage.session.set({ tvxInUse: true }).then(() => { retry = 0; connect(); }, quiet);
     if (tab) applyTvMode(tab, msg.tvMode).catch(quiet);
     refreshLanIp().catch(quiet);                   // TVX (re)loaded: the network may have changed
+    chrome.storage.local.set({ keepAwake: msg.keepAwake !== 'off' }).then(syncKeepAwake, quiet);
     return;
   }
   if (msg.cw) { saveContinue(msg.cw).catch(quiet); return; }
@@ -66,6 +67,7 @@ async function runCommand(cmd, tab) {
   if (cmd.np) return nowPlayingCommand(cmd);
   if (cmd.clearContinue) return chrome.storage.local.set({ continue: [] });
   if (cmd.refreshIp) return refreshLanIp();
+  if (cmd.awake) { await chrome.storage.session.set({ asleep: false }); return syncKeepAwake(); }   // woken from sleep
 }
 
 /* TV mode: whenever TVX opens, make its window full screen (no tabs, address
@@ -148,6 +150,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   else {
     if (!retryTimer) connect();
     refreshLanIp(false).catch(quiet);              // every 5 minutes: Wi-Fi may have changed
+    syncKeepAwake().catch(quiet);
   }
 });
 connect();
@@ -491,6 +494,8 @@ async function warnSleep() {
 
 async function goToSleep() {
   await chrome.storage.local.set({ sleepAt: null });
+  await chrome.storage.session.set({ asleep: true });   // let ChromeOS switch the display off (KEEP THE SCREEN ON)
+  await syncKeepAwake();
   const tabs = await chrome.tabs.query({});
   await Promise.all(tabs.map((t) => toPage(t, { t: 'media', a: 'pause' })));
   const tab = await activeTab();
@@ -555,6 +560,24 @@ async function refreshLanIp(force = true) {
 refreshLanIp().catch(quiet);
 
 /* ===========================================================================
+   KEEP THE SCREEN ON
+   ChromeOS switches the display off after a few idle minutes, and only the
+   Chromebook's own keyboard and touchpad count as activity, not the phone
+   remote. So while TVX is in use, the extension asks ChromeOS to keep the
+   display on (chrome.power), like a TV. It lets go when the sleep timer ends
+   (so the display can switch off and the TV can go to standby), until you
+   wake it, and when Settings → Keep screen on is off.
+   =========================================================================== */
+async function syncKeepAwake() {
+  if (!chrome.power) return;
+  const { keepAwake = true } = await chrome.storage.local.get('keepAwake');
+  const { tvxInUse = false, asleep = false } = await chrome.storage.session.get(['tvxInUse', 'asleep']);
+  if (keepAwake && tvxInUse && !asleep) chrome.power.requestKeepAwake('display');
+  else chrome.power.releaseKeepAwake();
+}
+syncKeepAwake().catch(quiet);
+
+/* ===========================================================================
    DIAGNOSTICS
    A phone (or any remote) sending {"t":"diag"} gets back what the extension
    sees: its version, what Continue watching and Now playing hold, the last
@@ -570,6 +593,7 @@ async function sendDiagnostics() {
     saves: recent.saves,
     nowPlaying: nowPlaying && { host: nowPlaying.host, title: nowPlaying.title, playing: nowPlaying.playing },
     sleepAt,
+    keepAwake: (await chrome.storage.local.get('keepAwake')).keepAwake !== false && !(await chrome.storage.session.get('asleep')).asleep,
     lanIp: (await chrome.storage.local.get('lanIp')).lanIp || null,
     tabs: tabs.map((t) => ({ host: hostOf(t.url || ''), active: t.active, audible: !!t.audible })),
     homes: recent.homes,

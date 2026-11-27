@@ -6,6 +6,7 @@
    with the remote: arrows move, OK changes a setting, Back closes it.
      - Clock: 12-hour / 24-hour
      - Screensaver: off, or after 2/5/10/15/30 minutes; "start now"
+     - Keep screen on: the extension stops ChromeOS switching the display off
      - Skip ads when possible: the extension presses a site's own Skip button
      - YouTube: its TV app or the website; sleep timer; "On this device" row;
        clear Continue watching
@@ -44,6 +45,7 @@
           <div class="sheet-group">
             <button type="button" class="row" data-nav data-action="connect"><span>Connect a phone</span><b>QR code ›</b></button>
             <button type="button" class="row" data-nav data-action="tvmode"><span>TV mode (full screen)</span><b data-value="tvmode"></b></button>
+            <button type="button" class="row" data-nav data-action="keepawake"><span>Keep screen on</span><b data-value="keepawake"></b></button>
             <button type="button" class="row" data-nav data-action="autoskip"><span>Skip ads when possible</span><b data-value="autoskip"></b></button>
             <button type="button" class="row" data-nav data-action="clock"><span>Clock</span><b data-value="clock"></b></button>
             <button type="button" class="row" data-nav data-action="saver"><span>Screensaver</span><b data-value="saver"></b></button>
@@ -86,6 +88,9 @@
       // The TVX Companion extension reads this to know whether to press "Skip ad" by itself.
       const publishAutoSkip = () => { document.documentElement.dataset.autoSkip = tvx.prefs.autoSkip === false ? 'off' : 'on'; };
       publishAutoSkip();
+      // The extension keeps the display on while TVX is in use, unless this is off.
+      const publishKeepAwake = () => { document.documentElement.dataset.keepAwake = tvx.prefs.keepAwake === false ? 'off' : 'on'; };
+      publishKeepAwake();
 
       const form = sheet.querySelector('.add-app');
       const mine = sheet.querySelector('[data-mine]');
@@ -98,6 +103,7 @@
         sheet.querySelector('[data-value="saver"]').textContent = m ? `After ${m} min` : 'Off';
         sheet.querySelector('[data-value="autoskip"]').textContent = tvx.prefs.autoSkip === false ? 'Off' : 'On';
         sheet.querySelector('[data-value="tvmode"]').textContent = tvx.prefs.tvMode === false ? 'Off' : 'On';
+        sheet.querySelector('[data-value="keepawake"]').textContent = tvx.prefs.keepAwake === false ? 'Off' : (tvx.companion.available() ? 'On' : 'On (needs TVX Companion)');
         sheet.querySelector('[data-value="sleep"]').textContent = tvx.sleep ? tvx.sleep.label() : 'Off';
         sheet.querySelector('[data-value="tvapps"]').textContent = tvx.prefs.tvApps === false ? 'Website'
           : tvx.companion.available() ? 'TV app' : 'TV app (needs TVX Companion)';
@@ -156,6 +162,7 @@
         }
         else if (action === 'autoskip') { save('autoSkip', tvx.prefs.autoSkip === false); publishAutoSkip(); refresh(); }
         else if (action === 'tvmode') { save('tvMode', tvx.prefs.tvMode === false); refresh(); }
+        else if (action === 'keepawake') { save('keepAwake', tvx.prefs.keepAwake === false); publishKeepAwake(); refresh(); }
         else if (action === 'sleep') { if (tvx.sleep) tvx.sleep.next(); refresh(); }
         else if (action === 'tvapps') { save('tvApps', tvx.prefs.tvApps === false); refresh(); }
         else if (action === 'mediarow') { save('mediaRow', tvx.prefs.mediaRow === false); refresh(); }

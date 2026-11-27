@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "TVX Companion",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Lets the TVX phone remote work inside every app, opens links sent from the phone, remembers what you were watching, and always gets you back to TVX.",
   "background": { "service_worker": "background.js" },
-  "permissions": ["tabs", "alarms", "storage", "declarativeNetRequest", "webNavigation", "offscreen"],
+  "permissions": ["tabs", "alarms", "storage", "declarativeNetRequest", "webNavigation", "offscreen", "power"],
   "host_permissions": ["<all_urls>"],
   "declarative_net_request": {
     "rule_resources": [{ "id": "youtube_tv", "enabled": true, "path": "rules.json" }]

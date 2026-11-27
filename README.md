@@ -42,9 +42,9 @@ A 10-foot TV home screen, an instant phone remote over Wi-Fi (buttons or touchpa
 | 🎙️ **Voice** | Tap the mic and talk: words appear on the TV as you speak, then run as a command. *"Open Netflix"*, *"lofi beats on YouTube"*, *"play Arijit Singh on Spotify"*, *"settings"*, *"home"*. Inside a video: *"pause"*, *"mute"*, *"skip"*. |
 | 🧭 **Remote inside apps** | The TVX Companion extension moves a white focus ring through any site, one stop per video card (not every link in it), like a real TV. OK opens, Back goes to the app's previous page, Home always returns to TVX. |
 | ⏭️ **Skip ads** | Like the YouTube app on Android TV: when a site shows its **Skip** button, OK (or ⏩) presses it, or TVX presses it for you as soon as it appears (*Settings → Skip ads when possible*). |
-| 🖥️ **Looks like a TV** | Whole Chrome window goes full screen (no tabs, address bar or shelf), no mouse cursor, no scrollbars, a short boot splash. |
+| 🖥️ **Looks like a TV** | Whole Chrome window goes full screen (no tabs, address bar or shelf), no mouse cursor, no scrollbars, a short boot splash. **The screen stays on** while you use it, even though ChromeOS doesn't count phone-remote presses as activity. |
 | 🌙 **Screensaver** | After a few idle minutes: a dark drifting clock with the weather, so nothing burns into the panel. Any button wakes it. |
-| ⚙️ **Settings** | Clock 12/24 h, screensaver timer, weather (°C/°F, city), TV mode, sleep timer, YouTube TV app or website, **add any website as an app tile** by typing its name on your phone. |
+| ⚙️ **Settings** | Clock 12/24 h, screensaver timer, weather (°C/°F, city), TV mode, keep screen on, sleep timer, YouTube TV app or website, **add any website as an app tile** by typing its name on your phone. |
 
 ## Screenshots
 
@@ -163,6 +163,18 @@ After updating the code, click the reload icon on **TVX Companion** in `chrome:/
 
 > 💡 Reserve the Chromebook's IP in your router (DHCP reservation) so the phone address never changes.
 
+### On the TV (HDMI)
+
+The TV is just the Chromebook's screen, so nothing in TVX changes. ChromeOS's own handling of an external screen is worth setting up once:
+
+1. **Show TVX on the TV:** ChromeOS extends the desktop onto a TV by default. Turn on *Settings → Device → Displays → Mirror built-in display*, or close the lid with the charger plugged in (the TV becomes the only screen).
+2. **Keep the charger plugged in:** with the lid closed, a Chromebook only stays awake while it's charging and a screen is connected.
+3. **Resolution:** on a 4K TV pick **1920×1080** in *Displays*: much smoother on a Celeron, and TVX is sized for it (everything scales from one font size, ~23 px at 1080p).
+4. **Sound:** normally switches to the TV by itself; otherwise quick settings (the clock) → audio output → HDMI.
+5. **Edges cut off?** Set the TV's picture size to *Just Scan* / *Screen Fit*, or use *Overscan* in ChromeOS's display settings.
+6. **Remote:** the TV's own remote can't control a Chromebook (ChromeOS doesn't support HDMI-CEC). Use the phone, or any USB/Bluetooth air-mouse remote (it sends arrow keys).
+7. **Screen staying on:** TVX Companion keeps the display on while TVX is in use (*Settings → Keep screen on*), so no ChromeOS power setting is needed.
+
 ## Using it
 
 ### Remote & keyboard
@@ -253,7 +265,8 @@ The TV app drives itself with arrow keys, Enter and Escape, so inside it the ext
 - **Links:** the phone extracts the first `http(s)` address from whatever was pasted or shared (*"Watch this! https://…"*), and the extension opens it in the current tab; `javascript:` and other schemes are refused. YouTube video links (`youtu.be/…`, `watch?v=`, `live/`, with `t=1m30s`-style start times) become `youtube.com/watch?v=…&t=…`, because the TV app redirects any link to a specific video to its home screen. The tab is marked so that, once the video plays, it fills the screen. The remote's manifest declares a `share_target`, so an installed remote appears in Android's Share menu; a link shared before the TV is connected is sent as soon as it is.
 - **Continue watching** (`watch.js`): every 5 s, if the biggest video on the page is playing, longer than 2 minutes and covers at least a fifth of the screen (so muted hover previews and trailers don't count), it notes the position; after 20 s of watching it saves every 15 s, and again on pause, tab switch or leaving the page. YouTube titles come from YouTube's oEmbed endpoint (the page title lags behind when YouTube switches videos, and the TV app's title is always *"YouTube on TV"*); ads are skipped over (the website's `.ad-showing`, the TV app's ad bar). The newest 12 are kept in `chrome.storage`; a video watched to the last 30 s or 95 % drops off.
 - **Now playing:** on Home, the extension asks the page whether it's playing sound with no big video on screen (`chrome.tabs` reports *audible*). If so, the tab stays, TVX opens next to it, and the song comes from the page's Media Session metadata. ⏯ from TVX toggles the page's media element or, for players that keep theirs out of the page (Spotify), presses their own Play/Pause button. A video starting with sound in another tab pauses it, and at most one music tab is kept.
-- **Sleep timer:** `chrome.alarms` in the extension, so it keeps counting while you watch something; at the end every tab's media is paused and TVX opens on `#sleep` (a black screen). Without the extension it only runs while TVX is on screen.
+- **Sleep timer:** `chrome.alarms` in the extension, so it keeps counting while you watch something; at the end every tab's media is paused, TVX opens on `#sleep` (a black screen) and the extension stops keeping the display on, so ChromeOS can switch it off. Without the extension it only runs while TVX is on screen.
+- **Keep screen on:** ChromeOS switches the display off after a few idle minutes, and only the Chromebook's own keyboard and touchpad count as activity, not the phone remote (playing video keeps it on, but browsing TVX or an app with the phone doesn't). So while TVX is in use the extension holds `chrome.power.requestKeepAwake('display')`, re-asserted every minute. It lets go when the sleep timer ends (until a button wakes the TV) and when *Settings → Keep screen on* is off.
 
 ### HTTPS for phones (one-tap voice on any network)
 
@@ -378,7 +391,8 @@ Items with `media: true` become picture cards; give one `action(item)` to run co
 - **Installing the TVX certificate** makes Android show a *Network may be monitored* notice. That's Android's standard text for any user-installed certificate; this one can only vouch for home-network addresses (see [HTTPS for phones](#https-for-phones-one-tap-voice-on-any-network)).
 - **Continue watching** only knows what's watched in this Chrome with the extension; Netflix and others show the title without a picture (they don't publish one in the page) and resume from their own saved position.
 - **On this device has no thumbnails** and can only play what Chrome can decode (MP4/H.264, WebM, MP3, AAC, Opus, FLAC, WAV; not AVI, WMV or most MKVs with AC3/DTS sound).
-- **Sleep turns the screen black, not the TV off.** ChromeOS switches the display off after its own idle time (*Settings → Device → Power*), and most TVs then go to standby when the signal stops.
+- **Sleep turns the screen black, not the TV off.** At the end of the timer TVX lets go of the display, ChromeOS switches it off after its own idle time (*Settings → Device → Power*), and most TVs then go to standby when the signal stops.
+- **Not tested on a real TV over HDMI yet.** The layout was checked at 1080p in Chromium; the HDMI-specific parts (mirroring, sound, overscan) are ChromeOS settings, listed under [On the TV (HDMI)](#on-the-tv-hdmi).
 - **On the Chromebook, the phone address at `localhost` comes from TVX Companion** (the Linux side can't see the Wi-Fi). Without the extension, TVX shows it only after a phone has connected in the last 10 minutes, or if you open TVX at `http://<chromebook-ip>:8000`.
 - The server needs the Chromebook's Linux to be running (open the Terminal once after a reboot if Linux doesn't start on its own).
 - One-tap voice needs the TVX certificate on the phone, once (see Setup step 6); keyboard dictation works without it. iPhones would need the certificate trusted under *Settings → General → About → Certificate Trust Settings* too (not tested).
