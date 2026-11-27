@@ -645,8 +645,16 @@ async def main():
     loop = asyncio.get_running_loop()
     # A phone that hasn't installed the TVX certificate yet fails the HTTPS
     # handshake when the remote checks for it: expected, not worth a log line.
+    # One short line (at most every 30 s) says why, which helps when a phone won't switch.
+    said = {"at": 0.0}
     def quiet_tls(loop_, context):
-        if isinstance(context.get("exception"), (ssl.SSLError, ConnectionError)) or "SSL" in context.get("message", ""):
+        err = context.get("exception")
+        if isinstance(err, (ssl.SSLError, ConnectionError)) or "SSL" in context.get("message", ""):
+            if time.monotonic() - said["at"] > 30:
+                said["at"] = time.monotonic()
+                reason = getattr(err, "reason", None) or type(err).__name__
+                hint = " (the phone doesn't trust the TVX certificate yet)" if "UNKNOWN_CA" in str(reason) else ""
+                log(f"  HTTPS: a phone refused the connection: {reason}{hint}")
             return
         loop_.default_exception_handler(context)
     loop.set_exception_handler(quiet_tls)
