@@ -49,6 +49,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg.cw) { saveContinue(msg.cw).catch(quiet); return; }
   if (msg.npMeta && tab) { updateNowPlaying(tab.id, msg.npMeta).catch(quiet); return; }
+  if (msg.npState && tab) { playing.set(tab.id, msg.npState); publishPlaying().catch(quiet); return; }
   if (msg.focusAudio && tab) { pauseMusicFor(tab.id).catch(quiet); return; }
   if (msg.askFill && tab) {
     takeFill(tab.id).then((fill) => {
@@ -199,7 +200,7 @@ function toPage(tab, msg) {
   return chrome.tabs.sendMessage(tab.id, msg).catch(() => null);
 }
 
-const REMOTE_TYPES = ['key', 'text', 'submit', 'voice', 'open', 'ptr', 'click', 'scroll', 'diag'];
+const REMOTE_TYPES = ['key', 'text', 'submit', 'voice', 'open', 'ptr', 'click', 'scroll', 'diag', 'media', 'np?'];
 
 async function handle(raw) {
   let msg;
@@ -207,6 +208,8 @@ async function handle(raw) {
   if (!REMOTE_TYPES.includes(msg.t)) return;
 
   if (msg.t === 'diag') return sendDiagnostics();
+  if (msg.t === 'np?') return publishPlaying(true);
+  if (msg.t === 'media') return phoneMediaCommand(msg);
   const tab = await activeTab();
   if (msg.t === 'open') return openLink(tab, msg.url);   // wherever you are, TVX included
   if (msg.t === 'key' && msg.k === 'Fullscreen') {
@@ -558,6 +561,49 @@ async function refreshLanIp(force = true) {
   return lanChecking;
 }
 refreshLanIp().catch(quiet);
+
+/* ===========================================================================
+   NOW PLAYING ON THE PHONE
+   content.js reports what each tab is playing (title, picture, position,
+   which controls the site has). The phones get the one that matters: the
+   app on screen, else the music left playing in the background, as
+   {"t":"np","src":"app","tab":…,"title":…,"pos":…,…} or {"t":"np","src":"app","none":true}.
+   The remote's panel sends back {"t":"media","src":"app","tab":…,"a":"toggle"|
+   "seekTo"|"next"|"prev"|"cc"|"speed"|"Rewind"|"Forward","v":…}.
+   (TVX's own player reports itself the same way with "src":"tvx".)
+   =========================================================================== */
+const playing = new Map();     // tabId -> last state from that tab
+let lastPublished = '';
+
+async function publishPlaying(force = false) {
+  const tab = await activeTab();
+  let tabId = tab && !isTVX(tab.url) ? tab.id : null;
+  let st = tabId != null ? playing.get(tabId) : null;
+  if (!st || !st.media) {
+    const np = await getNowPlaying();                // music left playing next to TVX
+    tabId = np ? np.tabId : null;
+    st = tabId != null ? playing.get(tabId) : null;
+  }
+  const out = st && st.media ? { t: 'np', src: 'app', tab: tabId, ...st } : { t: 'np', src: 'app', none: true };
+  const s = JSON.stringify(out);
+  if (!force && s === lastPublished) return;
+  lastPublished = s;
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(s);
+}
+
+async function phoneMediaCommand(msg) {
+  if (msg.src !== 'app') return;                     // for TVX's own player
+  const tab = await chrome.tabs.get(Number(msg.tab)).catch(() => null);
+  if (!tab) return publishPlaying(true);
+  const ok = ['toggle', 'seekTo', 'next', 'prev', 'cc', 'speed', 'Rewind', 'Forward'].includes(msg.a);
+  if (ok) await toPage(tab, { t: 'media', a: msg.a, v: msg.v });
+}
+
+chrome.tabs.onActivated.addListener(() => { publishPlaying().catch(quiet); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (playing.delete(tabId)) publishPlaying().catch(quiet); });
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.url && playing.has(tabId)) { playing.delete(tabId); publishPlaying().catch(quiet); }   // a new page reports again
+});
 
 /* ===========================================================================
    KEEP THE SCREEN ON

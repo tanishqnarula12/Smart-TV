@@ -43,6 +43,27 @@
     </button>
   </div>
 
+  <!-- Now playing on the TV: picture, title, seek bar and controls (remote.js, 9. Now playing).
+       Tap the title to make it smaller. Hidden while nothing plays. -->
+  <section class="np" id="np" hidden>
+    <button type="button" class="np-head" id="np-head" aria-label="Show or hide the player controls">
+      <span class="np-art"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><img id="np-img" alt="" referrerpolicy="no-referrer" hidden></span>
+      <span class="np-text"><b id="np-title"></b><span id="np-sub"></span></span>
+      <span class="np-ad" id="np-ad" hidden>Ad</span>
+    </button>
+    <div class="np-body">
+      <input class="np-seek" id="np-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Position">
+      <div class="np-times"><span id="np-cur">0:00</span><span id="np-dur"></span></div>
+      <div class="np-controls">
+        <button type="button" class="np-btn" data-np="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M7 5v14"/><path d="M19 5l-9 7 9 7z"/></svg></button>
+        <button type="button" class="np-btn np-btn--main" data-np="toggle" aria-label="Play or pause"><svg viewBox="0 0 24 24" class="np-play"><path d="M7 5l12 7-12 7z"/></svg><svg viewBox="0 0 24 24" class="np-pause"><path d="M8 5v14M16 5v14"/></svg></button>
+        <button type="button" class="np-btn" data-np="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M17 5v14"/><path d="M5 5l9 7-9 7z"/></svg></button>
+        <button type="button" class="np-chip" data-np="cc" aria-label="Subtitles">CC</button>
+        <button type="button" class="np-chip" data-np="speed" aria-label="Playback speed">1×</button>
+      </div>
+    </div>
+  </section>
+
   <!-- What the mic hears, shown while listening (and other short messages). -->
   <p class="heard" id="heard" hidden></p>
 

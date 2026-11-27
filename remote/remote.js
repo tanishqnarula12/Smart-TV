@@ -9,6 +9,7 @@
    7. Send to TV   "Send link", and the phone's Share menu (installed app)
    8. Secure       switches to https://<ip>:8443 when the TVX certificate is
                    installed (one-tap voice, Install app), and its setup guide
+   9. Now playing  what's on the TV, with a seek bar, next/previous, subtitles, speed
 
    Messages sent (tiny JSON):
      {"t":"key","k":"ArrowUp"}   a button press
@@ -56,11 +57,12 @@
     ws = new WebSocket(`${proto}://${location.host}/ws?role=remote`);
     refreshStatus();
 
-    ws.onopen = () => { retry = 0; refreshStatus(); };
+    ws.onopen = () => { retry = 0; refreshStatus(); send({ t: 'np?' }); };   // what's playing right now?
     ws.onmessage = (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
       if (msg.t === 'tvs') { tvCount = msg.n | 0; refreshStatus(); sendPendingLink(); }
+      if (msg.t === 'np') onNowPlaying(msg);
     };
     ws.onclose = () => {
       refreshStatus();
@@ -580,6 +582,113 @@
     if (url) queueLink(url);
     else showHeard('There was no link in what you shared.', true);
   });
+
+    /* -----------------------------------------------------------------------
+     9. Now playing
+     The TV tells the phone what's playing ({"t":"np",…}): from an app (via
+     the extension, "src":"app") or TVX's own player ("src":"tvx"); the most
+     recent one is shown. Between updates (every few seconds while playing)
+     the time runs on here. Controls go back as {"t":"media","src","tab","a","v"}.
+     ----------------------------------------------------------------------- */
+  const np = $('#np');
+  const npSeek = $('#np-seek');
+  const npImg = $('#np-img');
+  const SITES = { 'youtube.com': 'YouTube', 'music.youtube.com': 'YouTube Music', 'netflix.com': 'Netflix', 'spotify.com': 'Spotify',
+    'primevideo.com': 'Prime Video', 'hotstar.com': 'JioHotstar', 'twitch.tv': 'Twitch', 'jiosaavn.com': 'JioSaavn' };
+  const playingNow = { app: null, tvx: null };
+  let npShown = null;
+  let dragging = false;
+  const clock = (t) => {
+    t = Math.max(0, Math.floor(t || 0));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = String(t % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+  };
+
+  function onNowPlaying(m) {
+    if (m.src !== 'app' && m.src !== 'tvx') return;
+    playingNow[m.src] = m.none ? null : { ...m, got: performance.now() };
+    renderNowPlaying();
+  }
+  const current = () => [playingNow.app, playingNow.tvx].filter(Boolean).sort((a, b) => b.got - a.got)[0] || null;
+  const positionNow = (st) => Math.min(st.dur || Infinity, st.pos + (st.paused ? 0 : ((performance.now() - st.got) / 1000) * (st.rate || 1)));
+
+  function renderNowPlaying() {
+    const st = current();
+    np.hidden = !st;
+    if (!st) { npShown = null; return; }
+    const site = SITES[st.site] || st.site;
+    $('#np-title').textContent = st.title || site;
+    $('#np-sub').textContent = [st.sub && st.sub !== st.title ? st.sub : '', site].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
+    $('#np-ad').hidden = !st.ad;
+    if (st.art && npImg.getAttribute('src') !== st.art) { npImg.hidden = true; npImg.src = st.art; }
+    if (!st.art) { npImg.hidden = true; npImg.removeAttribute('src'); }
+    np.dataset.paused = st.paused ? '1' : '0';
+    np.classList.toggle('no-seek', !st.canSeek);
+    $('#np-dur').textContent = st.dur ? clock(st.dur) : '';
+    const btn = (a) => np.querySelector(`[data-np="${a}"]`);
+    btn('prev').disabled = !st.canPrev;
+    btn('next').disabled = !st.canNext;
+    btn('cc').hidden = st.cc === null || st.cc === undefined;
+    btn('cc').classList.toggle('is-on', !!st.cc);
+    btn('speed').hidden = !st.canSpeed;
+    btn('speed').textContent = `${st.rate || 1}×`;
+    npShown = st;
+    tickNowPlaying();
+  }
+  npImg.addEventListener('load', () => { npImg.hidden = false; });
+  npImg.addEventListener('error', () => { npImg.hidden = true; });
+
+  function tickNowPlaying() {
+    const st = npShown;
+    if (!st || dragging) return;
+    const pos = positionNow(st);
+    $('#np-cur').textContent = clock(pos);
+    npSeek.value = st.dur ? Math.round((pos / st.dur) * 1000) : 0;
+    npSeek.style.setProperty('--p', `${st.dur ? (pos / st.dur) * 100 : 0}%`);
+  }
+  setInterval(tickNowPlaying, 500);
+
+  function npCommand(a, v) {
+    const st = npShown;
+    if (!st) return;
+    haptic();
+    send({ t: 'media', src: st.src, tab: st.tab, a, v });
+  }
+  npSeek.addEventListener('input', () => {
+    dragging = true;
+    const st = npShown;
+    if (st && st.dur) {
+      $('#np-cur').textContent = clock((npSeek.value / 1000) * st.dur);
+      npSeek.style.setProperty('--p', `${npSeek.value / 10}%`);
+    }
+  });
+  npSeek.addEventListener('change', () => {
+    const st = npShown;
+    dragging = false;
+    if (!st || !st.dur) return;
+    const to = (npSeek.value / 1000) * st.dur;
+    npCommand('seekTo', Math.round(to));
+    Object.assign(st, { pos: to, got: performance.now() });   // move now; the TV confirms in a moment
+    tickNowPlaying();
+  });
+  for (const b of np.querySelectorAll('[data-np]')) {
+    b.addEventListener('click', () => {
+      const a = b.dataset.np;
+      npCommand(a);
+      if (a === 'toggle' && npShown) {                         // show it at once
+        npShown.pos = positionNow(npShown);
+        npShown.got = performance.now();
+        npShown.paused = !npShown.paused;
+        np.dataset.paused = npShown.paused ? '1' : '0';
+      }
+    });
+  }
+  // Tap the title: a slimmer panel, remembered.
+  $('#np-head').addEventListener('click', () => {
+    np.classList.toggle('is-mini');
+    localStorage.setItem('tvx-np-mini', np.classList.contains('is-mini') ? '1' : '0');
+  });
+  np.classList.toggle('is-mini', localStorage.getItem('tvx-np-mini') === '1');
 
   connect();
 })();

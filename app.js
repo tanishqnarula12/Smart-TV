@@ -976,6 +976,9 @@
         else setRemoteUrl('', '');
       }
       on('companion', (data) => { if ('lanIp' in data) resolveRemoteUrl(); });
+
+      // Modules can tell the phones something (e.g. the player's Now playing state).
+      TVX.sendToRemotes = (obj) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); };
       addEventListener('online', () => { companion.send({ refreshIp: true }); resolveRemoteUrl(); });
 
       // When TVX comes back from an app (or the tab wakes up), make sure the link is live.

@@ -626,7 +626,7 @@
     return !(m && m.coverage > 0.25 && !m.video.paused);
   }
 
-  function mediaCommand(a) {
+  function mediaCommand(a, value) {
     const playing = mediaEls().filter((m) => !m.paused);
     if (a === 'pause') {
       playing.forEach((m) => m.pause());
@@ -643,14 +643,137 @@
       else { const btn = document.querySelector(PLAY_BUTTONS); if (btn) btn.click(); }
       return true;
     }
+    if (a === 'next' || a === 'prev') {
+      const btn = findButton(a === 'next' ? NEXT_BUTTONS : PREV_BUTTONS);
+      if (btn) { btn.click(); showOsd(a === 'next' ? '⏭  Next' : '⏮  Previous'); }
+      else if (a === 'prev' && el) { el.currentTime = 0; showOsd('⏮  From the start'); }
+      else return false;
+      return true;
+    }
+    if (a === 'cc') return toggleCaptions(el);
     if (!el) return false;
     if (a === 'Rewind') seek(el, -SEEK_SECONDS);
     else if (a === 'Forward') seek(el, SEEK_SECONDS);
     else if (a === 'VolumeUp') changeVolume(el, 0.1);
     else if (a === 'VolumeDown') changeVolume(el, -0.1);
     else if (a === 'Mute') changeVolume(el, 0);
+    else if (a === 'seekTo' && canSeek(el)) {
+      el.currentTime = Math.min(Math.max(0, Number(value) || 0), el.duration - 1);
+      showOsd(`${clock(el.currentTime)} / ${clock(el.duration)}`);
+    } else if (a === 'speed' && !isNetflix) {
+      const steps = [1, 1.25, 1.5, 2, 0.75];
+      el.playbackRate = steps[(steps.indexOf(el.playbackRate) + 1) % steps.length] || 1;
+      showOsd(`Speed ${el.playbackRate}×`);
+    } else return false;
     return true;
   }
+
+  /* ---------- What's playing, for the phone remote's Now playing panel ----------
+     Sent to background.js when something starts, stops, seeks or changes,
+     and every 4 s while it plays; background.js passes on the one that
+     matters (the app on screen, else music left playing) to the phones.
+     Muted previews (YouTube's home page) never count. */
+  const NEXT_BUTTONS = '.ytp-next-button, [data-uia="control-next"], [data-testid="control-button-skip-forward"], ytmusic-player-bar .next-button, button[aria-label^="Next" i]';
+  const PREV_BUTTONS = '.ytp-prev-button, [data-testid="control-button-skip-back"], ytmusic-player-bar .previous-button, button[aria-label^="Previous" i]';
+  const CC_BUTTON = '.ytp-subtitles-button';
+  const clock = (t) => {
+    t = Math.max(0, Math.floor(t || 0));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = String(t % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  };
+  function findButton(sel) {
+    for (const b of document.querySelectorAll(sel)) {
+      if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+      if (b.getClientRects().length || b.closest('#movie_player, .html5-video-player')) return b;
+    }
+    return null;
+  }
+  const canSeek = (v) => !!v && Number.isFinite(v.duration) && v.duration > 0 && !isNetflix;
+  function captions(v) {
+    const yt = document.querySelector(CC_BUTTON);
+    if (yt && yt.getClientRects().length) return { has: true, on: yt.getAttribute('aria-pressed') === 'true' };
+    const tracks = v ? [...v.textTracks].filter((t) => t.kind === 'subtitles' || t.kind === 'captions') : [];
+    return { has: tracks.length > 0, on: tracks.some((t) => t.mode === 'showing') };
+  }
+  function toggleCaptions(v) {
+    const yt = document.querySelector(CC_BUTTON);
+    if (yt && yt.getClientRects().length) { yt.click(); showOsd(yt.getAttribute('aria-pressed') === 'true' ? 'Subtitles on' : 'Subtitles off'); return true; }
+    const tracks = v ? [...v.textTracks].filter((t) => t.kind === 'subtitles' || t.kind === 'captions') : [];
+    if (!tracks.length) return false;
+    const on = tracks.some((t) => t.mode === 'showing');
+    tracks.forEach((t, i) => { t.mode = !on && i === 0 ? 'showing' : 'disabled'; });
+    showOsd(on ? 'Subtitles off' : 'Subtitles on');
+    return true;
+  }
+
+  const heard = new WeakSet();     // media that has played with sound (so not a muted preview)
+  document.addEventListener('play', (e) => { if (!e.target.muted) heard.add(e.target); }, true);
+  document.addEventListener('volumechange', (e) => { if (!e.target.muted && !e.target.paused) heard.add(e.target); }, true);
+
+  // YouTube's TV app sets no title anywhere useful: ask YouTube (oEmbed), once per video.
+  const ytTitles = new Map();
+  function youtubeTitle(id) {
+    if (ytTitles.has(id)) return ytTitles.get(id);
+    ytTitles.set(id, '');
+    fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`)
+      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.title) { ytTitles.set(id, j.title); reportSoon(); } }, () => {});
+    return '';
+  }
+
+  function playingState() {
+    // Counts: anything that has played with sound, even if it started before this script loaded.
+    const real = (x) => heard.has(x) || (!x.muted && (!x.paused || x.currentTime > 0));
+    const m = mainVideo();
+    const v = (m && real(m.video) && m.video) || mediaEls().find((x) => real(x) && (!x.paused || x.currentTime > 0)) || null;
+    const md = navigator.mediaSession && navigator.mediaSession.metadata;
+    const sessionPlaying = navigator.mediaSession && navigator.mediaSession.playbackState !== 'none' && md;
+    if (!v && !sessionPlaying) return { media: false };
+    const meta = nowPlayingMeta();
+    const id = (location.pathname === '/watch' && new URLSearchParams(location.search).get('v')) || ((location.hash.match(/[?&]v=([\w-]{11})/) || [])[1]);
+    let title = (md && md.title) || '';
+    if (!title && id && location.hostname.endsWith('youtube.com')) title = youtubeTitle(id);
+    const og = document.querySelector('meta[property="og:image"]');
+    const cc = captions(v);
+    return {
+      media: true,
+      title: String(title || meta.title).slice(0, 140),
+      sub: meta.artist,
+      site: location.hostname.replace(/^(www|m|open)\./, ''),
+      art: meta.artwork || (id ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : (og && /^https?:/.test(og.content) ? og.content : '')),
+      pos: v ? Math.round(v.currentTime * 10) / 10 : 0,
+      dur: v && Number.isFinite(v.duration) ? Math.round(v.duration) : 0,
+      paused: v ? v.paused : navigator.mediaSession.playbackState !== 'playing',
+      rate: v ? v.playbackRate : 1,
+      ad: adPlaying() || !!document.querySelector('ytlr-skip-ad-renderer, ytlr-ad-skip-or-preview'),
+      canSeek: canSeek(v),
+      canNext: !!findButton(NEXT_BUTTONS),
+      canPrev: !!findButton(PREV_BUTTONS) || !!v,
+      cc: cc.has ? cc.on : null,
+      canSpeed: !!v && !isNetflix,
+    };
+  }
+
+  let lastState = '';
+  let lastSentAt = 0;
+  let reportTimer = 0;
+  function report() {
+    reportTimer = 0;
+    const st = playingState();
+    const key = JSON.stringify({ ...st, pos: Math.round(st.pos || 0) });
+    // Changes go out at once; while playing, a refresh every 4 s keeps the phone's clock honest.
+    if (key === lastState && !(st.media && !st.paused && Date.now() - lastSentAt > 3500)) return;
+    if (!st.media && lastState === '') return;           // nothing has ever played here
+    lastState = key;
+    lastSentAt = Date.now();
+    try { chrome.runtime.sendMessage({ npState: st }).catch(() => {}); } catch {}
+  }
+  const reportSoon = () => { if (!reportTimer) reportTimer = setTimeout(report, 150); };
+  for (const type of ['play', 'pause', 'seeked', 'ratechange', 'loadedmetadata', 'emptied', 'ended']) {
+    document.addEventListener(type, reportSoon, true);
+  }
+  setInterval(report, 4000);
+  setTimeout(report, 600);                   // it may have started before this script loaded
+  addEventListener('pagehide', () => { try { chrome.runtime.sendMessage({ npState: { media: false } }).catch(() => {}); } catch {} });
 
   // While this tab plays in the background, tell TVX when the song changes.
   let lastMeta = '';
@@ -686,7 +809,7 @@
   /* ---------- Commands from background.js ---------- */
   function handle(msg) {
     if (msg.t === 'np-info') return { keep: isMusicPage(), meta: nowPlayingMeta() };
-    if (msg.t === 'media') return mediaCommand(String(msg.a));
+    if (msg.t === 'media') { const r = mediaCommand(String(msg.a), msg.v); reportSoon(); return r; }
     if (msg.t === 'osd') { showOsd(String(msg.v || ''), Number(msg.ms) || 2000); return true; }
     if (msg.t === 'ptr') { movePointer(msg.dx, msg.dy); return true; }
     if (msg.t === 'click') { clickPointer(); return true; }

@@ -177,6 +177,7 @@
         document.body.classList.remove('is-playing');
         tvx.playing = false;
         clearInterval(saveTimer);
+        setTimeout(() => publish(), 50);             // the phone's panel: nothing playing here any more
         closeTimer = setTimeout(() => {
           player.hidden = true;
           video.removeAttribute('src');
@@ -233,6 +234,55 @@
         if (!isOpen() || !video.getAttribute('src')) return;
         flash('Chrome can’t play this file. MP4, WebM, MP3 and M4A files work best.', 4000);
         setTimeout(close, 4000);
+      });
+
+      /* ---- Now playing on the phone remote ----
+         The phone's Now playing panel shows the file and can seek, pause and
+         skip, just like for apps (see extension/background.js, NOW PLAYING
+         ON THE PHONE): {"t":"np","src":"tvx",…} out, {"t":"media","src":"tvx",…} in. */
+      function neighbour(dir) {
+        const f = files[index];
+        if (!f) return -1;
+        const same = files.filter((x) => x.kind === f.kind && x.folder === f.folder)
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        const n = same[same.indexOf(f) + dir];
+        return n ? files.indexOf(n) : -1;
+      }
+      let sentState = '';
+      let sentAt = 0;
+      function publish(force = false) {
+        const f = files[index];
+        const d = video.duration;
+        const st = isOpen() && f
+          ? { t: 'np', src: 'tvx', media: true, title: f.name, sub: f.folder, site: 'On this device', art: '',
+              pos: Math.round(video.currentTime * 10) / 10, dur: Number.isFinite(d) ? Math.round(d) : 0,
+              paused: video.paused, rate: video.playbackRate, canSeek: Number.isFinite(d) && d > 0,
+              canNext: neighbour(1) >= 0, canPrev: true, cc: null, canSpeed: true }
+          : { t: 'np', src: 'tvx', none: true };
+        const s = JSON.stringify({ ...st, pos: Math.round(st.pos || 0) });
+        if (!force && s === sentState && !(st.media && !st.paused && Date.now() - sentAt > 3500)) return;
+        sentState = s;
+        sentAt = Date.now();
+        tvx.sendToRemotes?.(st);
+      }
+      const publishSoon = () => setTimeout(() => publish(), 120);
+      for (const type of ['play', 'pause', 'seeked', 'ratechange', 'loadedmetadata', 'ended']) video.addEventListener(type, publishSoon);
+      setInterval(() => { if (isOpen()) publish(); }, 4000);
+      tvx.on('remote', (m) => {
+        if (m.t === 'np?') publish(true);
+        if (m.t !== 'media' || m.src !== 'tvx' || !isOpen()) return;
+        if (m.a === 'toggle') toggle();
+        else if (m.a === 'seekTo' && Number.isFinite(video.duration)) { video.currentTime = Math.min(Math.max(0, Number(m.v) || 0), video.duration - 0.5); showBar(); }
+        else if (m.a === 'Rewind') seek(-SEEK_S);
+        else if (m.a === 'Forward') seek(SEEK_S);
+        else if (m.a === 'next' && neighbour(1) >= 0) start(neighbour(1));
+        else if (m.a === 'prev') { if (video.currentTime > 5 || neighbour(-1) < 0) video.currentTime = 0; else start(neighbour(-1)); }
+        else if (m.a === 'speed') {
+          const steps = [1, 1.25, 1.5, 2, 0.75];
+          video.playbackRate = steps[(steps.indexOf(video.playbackRate) + 1) % steps.length] || 1;
+          flash(`Speed ${video.playbackRate}×`, 900);
+        }
+        publishSoon();
       });
 
       // While the player is open, every remote and keyboard key is for it.

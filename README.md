@@ -32,6 +32,7 @@ A 10-foot TV home screen, an instant phone remote over Wi-Fi (buttons or touchpa
 |---|---|
 | 📺 **TV home screen** | App tiles with real logos, a spotlight that names the focused app, a background glow that takes on its colour, rolling-digit clock with live seconds, date and weather taking turns underneath. |
 | 📱 **Phone remote** | Open a web page on your phone (or scan the QR code on the TV): D-pad with hold-to-repeat, OK, Back, Home, voice, search, play/pause, ±10 s, full screen, volume. Installs to the home screen as an app. Median **~10 ms** from tap to the TV reacting on home Wi-Fi. |
+| 📻 **Now playing on the phone** | Whenever something plays on the TV, the remote shows it: picture, title, app or artist, and a seek bar you drag to jump anywhere, plus ⏮ ⏯ ⏭, subtitles (CC) and speed where the site has them. Works for apps (YouTube, Netflix, Spotify…), YouTube's TV app, music left playing in the background and TVX's own player. Tap the title to make it smaller. |
 | 👆 **Touchpad mode** | Switch the remote from *Buttons* to *Touchpad*. **Swipe** moves focus (a long swipe moves several steps), tap is OK. **Mouse** moves a pointer on the TV, tap clicks, two fingers scroll: for the odd sign-in page or cookie banner. |
 | ▶️ **YouTube's TV app** | The YouTube tile opens `youtube.com/tv`, the same big-tile, remote-first interface Android TVs get, instead of the desktop site. Phone arrows, OK, Back, typing, voice search, ⏯ ⏪ ⏩ and volume all work in it, and its ads are skipped when YouTube allows. |
 | 📤 **Send to TV** | Tap *Send link* on the remote and paste a YouTube, Instagram or any web link, or (with the remote installed as an app) share it from any app's Share menu to *TVX Remote*. It opens on the TV; YouTube videos play full screen from the time in the link. |
@@ -119,6 +120,9 @@ Tiny JSON over one WebSocket (`/ws`):
 | phone | `{"t":"voice","s":"partial","v":"open net"}` | Voice: `listening` → `partial` … → `final` (or `cancel` / `error`) |
 | phone | `{"t":"open","url":"https://youtu.be/…"}` | *Send link* / Share menu: open this link on the TV |
 | phone | `{"t":"ptr","dx":4,"dy":-2}` · `{"t":"click"}` · `{"t":"scroll","dy":120}` | Touchpad *Mouse* mode: move the pointer, click, scroll |
+| phone | `{"t":"np?"}` | What's playing? (sent when the remote connects) |
+| phone | `{"t":"media","src":"app","tab":12,"a":"seekTo","v":90}` | Now playing panel: `toggle`, `seekTo` (seconds), `next`, `prev`, `cc`, `speed`, `Rewind`, `Forward`; `src` is `app` (extension) or `tvx` (TVX's player) |
+| TV | `{"t":"np","src":"app","title":…,"sub":…,"site":…,"art":…,"pos":42.5,"dur":213,"paused":false,"rate":1,"canSeek":true,"canNext":true,"canPrev":true,"cc":false,"canSpeed":true,"ad":false}` | What's playing, on every change and every 4 s while playing; `{"t":"np","src":…,"none":true}` when it stops |
 | server | `{"t":"tvs","n":1}` / `{"t":"remotes","n":1}` | How many TVs / phones are connected |
 | extension | `{"t":"hb"}` | Heartbeat that keeps Chrome's extension worker alive (not relayed) |
 
@@ -193,6 +197,7 @@ The TV is just the Chromebook's screen, so nothing in TVX changes. ChromeOS's ow
 | Touchpad → Swipe | | Swipe = arrows (a long swipe moves several steps), tap = OK |
 | Touchpad → Mouse | | Drag = pointer, tap = click, two fingers = scroll (inside apps) |
 | Send link | | Paste a link; it opens on the TV (YouTube videos full screen) |
+| Now playing panel | | Appears while something plays: drag the bar to seek; ⏮ ⏯ ⏭; CC; speed (1× → 1.25× → 1.5× → 2× → 0.75×). Tap the title to shrink it |
 
 ### Watching
 
@@ -291,6 +296,10 @@ Nothing in TVX contains an IP address. Every time the TV page loads, the network
    - else `GET /api/remote-info` → `{"url","ip","port","source"}`: the server's own address on the network (the interface its default route uses). That works when the server runs on a normal computer, but not on the Chromebook, where it runs in the Linux container and only has ChromeOS's internal `100.115.92.x` address, which phones can't reach, so it's never offered. As a last resort, the server offers the address phones on the Wi-Fi used to reach it in the last 10 minutes.
 3. **Nothing found:** no address and no QR code, rather than a wrong one.
 
+### Now playing on the phone
+
+`content.js` in each tab reports what it's playing whenever something starts, pauses, seeks, changes speed or ends, and every 4 s while playing: title, artist and picture from the page's Media Session (YouTube, Spotify and YouTube Music set it), YouTube thumbnails and oEmbed titles where there's none (the TV app), position and length, and which controls exist: the site's own Next/Previous buttons, YouTube's CC button or the video's text tracks, and whether seeking and speed are safe (not on Netflix, whose player breaks if the time is changed directly). Muted previews never count. `background.js` passes on the one that matters, the app on screen or else the music left playing, and TVX's own player reports itself the same way. The phone runs the clock on between updates, moves the bar at once when you drag it, and sends commands back to exactly that tab.
+
 ### On this device
 
 `server.py` looks for video and music files in the Linux home folder (`~`, `~/Videos`, `~/Music`, …), `/mnt/chromeos/MyFiles` (ChromeOS folders shared with Linux) and each USB drive under `/mnt/chromeos/removable`, skipping hidden and developer folders, at most 4 levels deep and 3000 folders per drive; the newest 400 are listed. Each file gets a short id (a hash of its path), and only ids from that list can be played, so no other path on the Chromebook can be requested. Files are streamed in 256 KB chunks with `Range` support (seeking, and Chrome reading an MP4's index from the end) and never loaded into memory whole. Both routes only answer requests from `localhost`: the TV's own Chrome reaches the container as `127.0.0.1`, while phones on the Wi-Fi come in through ChromeOS port forwarding and get `403`. Add more folders with `python3 server.py --media /path/to/folder`.
@@ -317,6 +326,7 @@ The second round of features was tested the same way, in four suites:
 - **Now playing:** music keeps playing after Home in its own tab, the card shows title/artist/app, ⏯ from the home screen pauses and plays it, a video starting pauses it, OK returns to it, and Home from paused music closes it, leaving one tab.
 - **The real YouTube TV app** (live site, extension only): it's served the TV app, phone arrows and OK work through its first-run screen, phone typing and Enter search it and land on the first result, the video plays after its ads were skipped automatically, ⏯ ⏩ 🔉 work, Continue watching records it with the real title, Back walks back to TVX, and the TV identity is dropped when the tab leaves.
 
+- **Now playing panel:** a YouTube-like page playing on the TV appears on a phone within a second, with title, artist, app and running time; dragging the bar to the middle jumps the video to 1:30; ⏯ pauses and plays; ⏭ presses the page's Next button; CC turns subtitles on (and the chip lights up); speed goes to 1.25×; the panel goes away when Home closes the video. TVX's player (a song, ⏭ to the next one in the folder) and music left playing in the background (⏭ skips in Spotify, ⏯ pauses it) were checked too.
 - **Phone address and HTTPS:** the QR code was decoded from screenshots (not just read from the page) for TVX opened at `localhost` with and without the extension, at the Chromebook's IP, after a simulated network switch and after Ctrl+R. The certificates were checked with Python's strict TLS verification: trusted at the signed address, refused at other addresses, refused without the TVX certificate, and refused for `www.google.com`/`8.8.8.8` by the name constraints. A phone without the certificate stays on `http://` and gets the setup guide; a phone that trusts it moves to `https://…:8443` by itself, connects over a secure WebSocket, gets its shared link through exactly once, and registers the service worker needed for *Install app*.
 
 The server's media routes were also checked on the Chromebook itself: answered for the TV, `403` from another device on the Wi-Fi. The test scripts aren't part of this repo yet.
