@@ -147,7 +147,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   else if (alarm.name === 'tvx-sleep-warn') warnSleep().catch(quiet);
   else {
     if (!retryTimer) connect();
-    refreshLanIp().catch(quiet);                   // once a minute: Wi-Fi may have changed
+    refreshLanIp(false).catch(quiet);              // every 5 minutes: Wi-Fi may have changed
   }
 });
 connect();
@@ -509,22 +509,48 @@ chrome.runtime.onStartup.addListener(() => {
    PHONE ADDRESS
    The phone remote needs the Chromebook's address on the Wi-Fi (or hotspot).
    TVX's server runs in the Linux container, which only sees ChromeOS's
-   internal network, so the extension (running on ChromeOS itself) reads the
-   real one and hands it to TVX (bridge.js -> lanIp), which draws the QR code
-   from it. Checked whenever TVX loads, when it says the network came back,
-   and once a minute.
+   internal network, and ChromeOS doesn't give extensions its network list
+   (chrome.system.network is for Chrome Apps only). But WebRTC does: in the
+   extension's own pages Chrome lists the device's real addresses as ICE
+   candidates (web pages only get random .local names). So a tiny hidden
+   page (offscreen.html) collects them, closes again, and the Wi-Fi address
+   goes to TVX (bridge.js -> lanIp), which draws the QR code from it.
+   Checked whenever TVX loads, when it says the network came back, and every
+   5 minutes.
    =========================================================================== */
 const INTERNAL_IP = /^(127\.|169\.254\.|0\.|100\.115\.9[23]\.)/;   // loopback, link-local, ChromeOS-internal
-async function refreshLanIp() {
-  if (!chrome.system || !chrome.system.network) return;
-  const list = await chrome.system.network.getNetworkInterfaces();
-  const v4 = list.filter((i) => /^\d+\.\d+\.\d+\.\d+$/.test(i.address) && !INTERNAL_IP.test(i.address));
-  // Wi-Fi and Ethernet first (wlan0, eth0, en0...), then anything else (USB tethering...).
-  const rank = (i) => (/^(wlan|wl|mlan|eth|en)/.test(i.name) ? 0 : 1);
-  v4.sort((a, b) => rank(a) - rank(b));
-  const ip = v4.length ? v4[0].address : null;
-  const { lanIp = null } = await chrome.storage.local.get('lanIp');
-  if (ip !== lanIp) await chrome.storage.local.set({ lanIp: ip });
+const PRIVATE_IP = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;   // home Wi-Fi and phone hotspots
+let lanCheckAt = 0;
+let lanChecking = null;
+
+function pickLanIp(addresses) {
+  const v4 = [...new Set(addresses)].filter((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a) && !INTERNAL_IP.test(a));
+  return v4.find((a) => PRIVATE_IP.test(a)) || v4[0] || null;
+}
+
+async function refreshLanIp(force = true) {
+  if (!force && Date.now() - lanCheckAt < 5 * 60000) return;
+  if (lanChecking || !chrome.offscreen) return;
+  lanCheckAt = Date.now();
+  lanChecking = (async () => {
+    const got = new Promise((resolve) => {
+      const onMsg = (msg) => { if (msg && Array.isArray(msg.lanAddresses)) { chrome.runtime.onMessage.removeListener(onMsg); resolve(msg.lanAddresses); } };
+      chrome.runtime.onMessage.addListener(onMsg);
+      setTimeout(() => { chrome.runtime.onMessage.removeListener(onMsg); resolve(null); }, 6000);
+    });
+    try {
+      await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['WEB_RTC'], justification: 'Find this TV\'s Wi-Fi address for the phone remote' });
+    } catch (err) {
+      if (!/single offscreen/i.test(String(err && err.message))) throw err;   // one is already open: it reports too
+    }
+    const addresses = await got;
+    await chrome.offscreen.closeDocument().catch(() => {});
+    if (!addresses) return;                                // no answer: keep the last known address
+    const ip = pickLanIp(addresses);
+    const { lanIp = null } = await chrome.storage.local.get('lanIp');
+    if (ip !== lanIp) await chrome.storage.local.set({ lanIp: ip });
+  })().finally(() => { lanChecking = null; });
+  return lanChecking;
 }
 refreshLanIp().catch(quiet);
 

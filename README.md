@@ -255,7 +255,7 @@ Nothing in TVX contains an IP address. Every time the TV page loads, the network
 1. **TVX opened at a real address** (`http://<chromebook-ip>:8000`): that same address.
 2. **TVX opened at `localhost`** (the normal case on the Chromebook):
    - a `--public-host` / `TVX_PUBLIC_HOST` given to the server on purpose (optional; `deploy.sh` no longer sets one);
-   - else the Chromebook's Wi-Fi or hotspot address from **TVX Companion**, which reads ChromeOS's network interfaces (`chrome.system.network`), skipping loopback, link-local and ChromeOS-internal ones. It's checked when TVX loads, when it says the network came back, and once a minute;
+   - else the Chromebook's Wi-Fi or hotspot address from **TVX Companion**. ChromeOS doesn't give extensions its network list (`chrome.system.network` is for Chrome Apps only), but WebRTC does: in an extension's own pages Chrome lists the device's real addresses as ICE candidates (web pages only get random `.local` names). So a hidden offscreen page opens a WebRTC connection to nowhere (no STUN server, nothing sent), reads the addresses, skips loopback, link-local and ChromeOS-internal ones, prefers home-network ranges, and closes. It's checked when TVX loads, when it says the network came back, and every 5 minutes;
    - else `GET /api/remote-info` → `{"url","ip","port","source"}`: the server's own address on the network (the interface its default route uses). That works when the server runs on a normal computer, but not on the Chromebook, where it runs in the Linux container and only has ChromeOS's internal `100.115.92.x` address, which phones can't reach, so it's never offered. As a last resort, the server offers the address phones on the Wi-Fi used to reach it in the last 10 minutes.
 3. **Nothing found:** no address and no QR code, rather than a wrong one.
 
@@ -334,6 +334,7 @@ Items with `media: true` become picture cards; give one `action(item)` to run co
 │   ├── content.js          in-app remote: focus ring, video, ads, touchpad pointer, YouTube TV keys
 │   ├── watch.js            Continue watching recorder
 │   ├── bridge.js           talks to the TVX page
+│   ├── offscreen.html/.js  finds the Chromebook's Wi-Fi address (WebRTC)
 │   ├── tv-ua.js, rules.json   YouTube's TV app (TV identity on youtube.com/tv only)
 │   └── content.css         ring, on-screen labels, pointer
 ├── server.py               static files + WebSocket relay + media streaming, standard library only
