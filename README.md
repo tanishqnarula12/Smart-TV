@@ -252,7 +252,7 @@ The TV app drives itself with arrow keys, Enter and Escape, so inside it the ext
 
 Nothing in TVX contains an IP address. Every time the TV page loads, the network comes back (`online`), or TVX returns from an app, `app.js` works out where phones can reach it and the QR code is drawn from that, in the browser:
 
-1. **TVX opened at a real address** (`http://10.77.19.92:8000`): that same address.
+1. **TVX opened at a real address** (`http://<chromebook-ip>:8000`): that same address.
 2. **TVX opened at `localhost`** (the normal case on the Chromebook):
    - a `--public-host` / `TVX_PUBLIC_HOST` given to the server on purpose (optional; `deploy.sh` no longer sets one);
    - else the Chromebook's Wi-Fi or hotspot address from **TVX Companion**, which reads ChromeOS's network interfaces (`chrome.system.network`), skipping loopback, link-local and ChromeOS-internal ones. It's checked when TVX loads, when it says the network came back, and once a minute;

@@ -937,7 +937,7 @@
       /* ---- The phone's address (shown at the bottom and as the QR code) ----
          Never fixed in the code: it's worked out every time TVX loads, when
          the network comes back, and when TVX comes back from an app.
-           1. TVX opened at an address phones can use (http://10.77.19.92:8000):
+           1. TVX opened at an address phones can use (http://<chromebook-ip>:8000):
               that address.
            2. Opened at localhost (on the Chromebook itself):
                 - a --public-host set on the server on purpose;
