@@ -7,6 +7,8 @@
    4. Voice        5. Install as an app
    6. Touchpad     swipe for arrows, or a mouse pointer inside apps
    7. Send to TV   "Send link", and the phone's Share menu (installed app)
+   8. Secure       switches to https://<ip>:8443 when the TVX certificate is
+                   installed (one-tap voice, Install app), and its setup guide
 
    Messages sent (tiny JSON):
      {"t":"key","k":"ArrowUp"}   a button press
@@ -206,14 +208,22 @@
     heard.hidden = !text;
   }
 
-  function keyboardVoiceFallback() {
+  function keyboardVoiceFallback(note = true) {
     openSearch();
     searchInput.placeholder = 'Tap 🎤 on your keyboard and speak';
-    showHeard('One-tap voice needs a one-time Chrome setting on this phone. Until then, use the mic on your keyboard.', true);
+    if (note) showHeard('Tap the mic on your keyboard and speak.', true);
+  }
+
+  // Not on a secure connection: offer the one-time certificate setup (section 8)
+  // if this TV can do HTTPS, otherwise the keyboard's mic.
+  function voiceUnavailable() {
+    if (location.protocol === 'http:' && secureInfo && secureInfo.httpsPort) { showSetup(); return; }
+    keyboardVoiceFallback();
+    searchInput.focus();
   }
 
   function startVoice() {
-    if (voiceBlocked) { keyboardVoiceFallback(); searchInput.focus(); return; }
+    if (voiceBlocked) { voiceUnavailable(); return; }
     finalText = '';
     rec = new Recognition();
     rec.lang = navigator.language || 'en-IN';
@@ -241,7 +251,7 @@
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         voiceBlocked = true;
         send({ t: 'voice', s: 'cancel' });
-        keyboardVoiceFallback();
+        voiceUnavailable();
       } else if (e.error === 'no-speech') {
         send({ t: 'voice', s: 'error', v: 'Didn’t hear anything' });
       } else if (e.error !== 'aborted') {
@@ -255,7 +265,7 @@
       else if (!voiceBlocked) { send({ t: 'voice', s: 'cancel' }); showHeard(''); }
       rec = null;
     };
-    try { rec.start(); } catch { voiceBlocked = true; keyboardVoiceFallback(); }
+    try { rec.start(); } catch { voiceBlocked = true; voiceUnavailable(); }
   }
 
   // Press feedback on pointerdown; the mic itself starts on pointerup, because
@@ -511,15 +521,65 @@
     queueLink(url);
   });
 
+  /* -----------------------------------------------------------------------
+     8. Secure connection
+     Android Chrome only gives a page the microphone, and only installs it
+     as an app, over HTTPS. The TV signs a certificate for whatever address
+     it has on this network; once the TVX certificate is installed on this
+     phone (once, see the setup guide), that's trusted. So on every load of
+     the plain http:// remote we check whether https://<same address>:8443
+     is trusted here and, if it is, move there. The QR code can stay http://
+     and keeps working on phones without the certificate.
+     ----------------------------------------------------------------------- */
+  let secureInfo = null;
+  const setup = $('#voice-setup');
+  const setupStatus = $('#setup-status');
+
+  async function trustedSecureBase() {
+    if (location.protocol !== 'http:') return null;
+    try {
+      secureInfo = await (await fetch('/api/remote-info', { cache: 'no-store' })).json();
+    } catch { return null; }
+    if (!secureInfo.httpsPort || !secureInfo.https) return null;
+    const base = `https://${location.hostname}:${secureInfo.httpsPort}`;
+    try {
+      // Fails unless this phone trusts the TVX certificate (and port 8443 is forwarded).
+      await fetch(base + '/healthz', { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(2500) });
+      return base;
+    } catch { return null; }
+  }
+
+  function showSetup() {
+    setupStatus.hidden = true;
+    setup.hidden = false;
+    setup.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  $('#setup-later').addEventListener('click', () => { setup.hidden = true; keyboardVoiceFallback(); searchInput.focus(); });
+  $('#setup-done').addEventListener('click', async () => {
+    setupStatus.hidden = false;
+    setupStatus.textContent = 'Checking…';
+    const base = await trustedSecureBase();
+    if (base) { setupStatus.textContent = 'All set. Switching to the secure remote…'; location.replace(base + location.pathname); return; }
+    setupStatus.textContent = 'Not yet. Check that it was installed as a CA certificate, and that port 8443 is forwarded on the Chromebook (Settings → About ChromeOS → Developers → Linux → Port forwarding).';
+  });
+
+  const upgraded = trustedSecureBase().then((base) => {
+    if (!base) return false;
+    location.replace(base + location.pathname + location.search);   // keeps a shared link (?url=…)
+    return true;
+  });
+
   // Opened from the phone's Share menu (manifest share_target): /remote/?url=…&text=…
-  (() => {
+  // (After the move to the secure remote, if there is one, so it's sent once.)
+  upgraded.then((moving) => {
+    if (moving) return;
     const q = new URLSearchParams(location.search);
     if (!q.has('url') && !q.has('text') && !q.has('title')) return;
     const url = findLink(q.get('url')) || findLink(q.get('text')) || findLink(q.get('title'));
     history.replaceState(null, '', location.pathname);
     if (url) queueLink(url);
     else showHeard('There was no link in what you shared.', true);
-  })();
+  });
 
   connect();
 })();

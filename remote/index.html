@@ -46,6 +46,23 @@
   <!-- What the mic hears, shown while listening (and other short messages). -->
   <p class="heard" id="heard" hidden></p>
 
+  <!-- One-time setup for one-tap voice: install the TVX certificate (see remote.js, 8. Secure connection). -->
+  <section class="setup" id="voice-setup" hidden>
+    <h2>Turn on one-tap voice</h2>
+    <p>Phones only let a page use the microphone over a secure connection. Install the TVX certificate once, and voice works on every Wi-Fi and hotspot.</p>
+    <ol>
+      <li><a class="setup-dl" href="/tvx-ca.crt" download="TVX-remote.crt">Download the TVX certificate</a></li>
+      <li>Open your phone's <b>Settings</b>, search for <b>CA certificate</b>, tap it, then <b>Install anyway</b>, and pick <b>TVX-remote.crt</b>.</li>
+      <li>Come back here and tap <b>Done</b>.</li>
+    </ol>
+    <p class="setup-note">It only vouches for this TV on home networks and hotspots, never for websites.</p>
+    <div class="setup-actions">
+      <button type="button" class="setup-done" id="setup-done">Done</button>
+      <button type="button" class="setup-later" id="setup-later">Use keyboard mic</button>
+    </div>
+    <p class="setup-status" id="setup-status" hidden></p>
+  </section>
+
   <!-- Search panel: streams what you type straight into the TV's search bar. -->
   <form class="search" id="search" hidden autocomplete="off">
     <input id="search-input" type="search" enterkeyhint="search" spellcheck="false"

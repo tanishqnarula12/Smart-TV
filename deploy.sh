@@ -85,10 +85,11 @@ Deployed.
   TV (ChromeOS Chrome):  http://localhost:$PORT
   Phone remote:          http://$IP:$PORT/remote   (the TV shows the current address and QR code)
 
-Phone can't connect? Forward the port once on the Chromebook:
+Phone can't connect? Forward the ports once on the Chromebook:
   Settings -> About ChromeOS -> Developers -> Linux development environment
-  -> Port forwarding -> Add: port $PORT, TCP. Make sure it's switched on.
-(Phone and Chromebook must be on the same Wi-Fi.)
+  -> Port forwarding -> Add: port $PORT, TCP, and port 8443, TCP (HTTPS for
+  one-tap voice). Make sure both are switched on.
+(Phone and Chromebook must be on the same Wi-Fi or hotspot.)
 
 Updated the TVX Companion extension? Click its reload icon in chrome://extensions.
 EOF

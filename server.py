@@ -14,6 +14,8 @@ Routes
     /ws?role=remote  WebSocket for phone remotes
     /healthz         204 if the server is up (used by the extension)
     /api/remote-info    where phones can reach this server (see remote_info)
+    /tvx-ca.crt         the TVX certificate to install on a phone once (see HTTPS)
+    https://<ip>:8443   the same site over HTTPS, for phones that installed it
     /media/index.json   videos and music found on this device ("On this device" row)
     /media/f/<id>       one of those files, with Range support so the player can seek
     The /media routes only answer the TV itself (localhost), never other
@@ -32,9 +34,12 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import signal
 import socket
+import ssl
 import struct
+import subprocess
 import sys
 import time
 from email.utils import formatdate
@@ -133,8 +138,20 @@ async def serve_file(writer, method, path, headers, local=False):
         respond(writer, "204 No Content", {**conn, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
         return keep_alive
 
+    if path == "/tvx-ca.crt" and tls["ctx"]:
+        body = (TLS_DIR / "ca.crt").read_bytes()
+        respond(writer, "200 OK", {**conn, "Content-Type": "application/x-x509-ca-cert", "Cache-Control": "no-store",
+                                   "Content-Disposition": 'attachment; filename="TVX-remote.crt"'}, body,
+                head_only=(method == "HEAD"))
+        return keep_alive
+
     if path == "/api/remote-info":
-        body = json.dumps(remote_info(), separators=(",", ":")).encode()
+        info = remote_info()
+        # For a phone: can it switch to HTTPS at the address it used? (One-tap voice, see HTTPS.)
+        host = headers.get("host", "").rsplit(":", 1)[0].strip("[]")
+        info["https"] = bool(tls["ctx"]) and host in tls["ips"]
+        info["httpsPort"] = HTTPS_PORT if tls["ctx"] else None
+        body = json.dumps(info, separators=(",", ":")).encode()
         respond(writer, "200 OK", {**conn, "Content-Type": "application/json", "Cache-Control": "no-store"}, body,
                 head_only=(method == "HEAD"))
         return keep_alive
@@ -500,6 +517,101 @@ def note_phone_address(host_header):
     host = host_header.rsplit(":", 1)[0].strip("[]") if host_header else ""
     if reachable(host):
         last_seen.update(host=host, at=time.monotonic())
+        tls_cover(host)
+
+
+# --------------------------------------------------------------- HTTPS ----
+# Android Chrome only gives a page the microphone (one-tap voice), and only
+# installs it as an app (Share menu), on HTTPS. A certificate from a public
+# authority needs a domain name; TVX only has a changing IP. So TVX is its
+# own small certificate authority:
+#   - made once, kept in ~/.config/tvx/tls (outside ~/tvx: deploys never touch it);
+#   - limited by "name constraints" to home-network addresses (10.x, 172.16-31.x,
+#     192.168.x), so even installed on a phone it can't vouch for any website;
+#   - installed on the phone once (/tvx-ca.crt);
+#   - whenever a phone reaches TVX at an address it hasn't signed for yet (a
+#     new Wi-Fi, a hotspot), TVX signs a new certificate that covers it, so
+#     https://<current ip>:8443 is trusted on every network.
+# Needs the `openssl` command (Debian has it; otherwise HTTPS is just off).
+HTTPS_PORT = 8443
+TLS_DIR = Path(os.environ.get("TVX_TLS_DIR", "~/.config/tvx/tls")).expanduser()
+PERMITTED = [ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+tls = {"ctx": None, "ips": []}          # ips: addresses the current certificate covers, newest first
+
+
+def openssl(*args):
+    subprocess.run(["openssl", *args], check=True, capture_output=True, timeout=60)
+
+
+def tls_setup():
+    """Make the certificate authority (first run only) and a certificate; return an SSL context or None."""
+    if not shutil.which("openssl"):
+        log("  HTTPS off: install openssl (sudo apt install openssl) for one-tap voice on phones")
+        return None
+    TLS_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(TLS_DIR, 0o700)
+    ca_key, ca_crt, key = TLS_DIR / "ca.key", TLS_DIR / "ca.crt", TLS_DIR / "tvx.key"
+    if not (ca_key.exists() and ca_crt.exists()):
+        constraints = ",".join(f"permitted;IP:{n.network_address}/{n.netmask}" for n in PERMITTED)
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "3650",
+                "-keyout", str(ca_key), "-out", str(ca_crt), "-subj", "/CN=TVX Remote (this TV only)",
+                "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                # IP: home networks only. DNS: one name that can't exist, so no website either.
+                "-addext", f"nameConstraints=critical,{constraints},permitted;DNS:tvx.invalid")
+        log("  HTTPS: made the TVX certificate authority (install /tvx-ca.crt on the phone once)")
+    if not key.exists():
+        openssl("genrsa", "-out", str(key), "2048")
+    for f in (ca_key, key):
+        os.chmod(f, 0o600)
+    try:
+        tls["ips"] = [ip for ip in json.loads((TLS_DIR / "ips.json").read_text()) if covered(ip)][:12]
+    except (OSError, ValueError):
+        tls["ips"] = []
+    tls_issue()
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(TLS_DIR / "tvx.crt", key)
+    return ctx
+
+
+def covered(ip):
+    try:
+        a = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in PERMITTED)
+
+
+def tls_issue():
+    """Sign a certificate (397 days) for every address phones have used lately."""
+    ips = tls["ips"] or ["10.0.0.1"]                      # a placeholder until the first phone connects
+    san = ",".join(f"IP:{ip}" for ip in ips)
+    ext = TLS_DIR / "tvx.ext"
+    ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+                   "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
+                   f"subjectAltName={san}\n")
+    csr, tmp = TLS_DIR / "tvx.csr", TLS_DIR / "tvx.crt.new"
+    openssl("req", "-new", "-key", str(TLS_DIR / "tvx.key"), "-subj", "/CN=TVX", "-out", str(csr))
+    openssl("x509", "-req", "-in", str(csr), "-CA", str(TLS_DIR / "ca.crt"), "-CAkey", str(TLS_DIR / "ca.key"),
+            "-set_serial", str(int(time.time() * 1000)), "-days", "397", "-sha256", "-extfile", str(ext), "-out", str(tmp))
+    # The certificate followed by the authority's, so phones get the whole chain.
+    (TLS_DIR / "tvx.crt").write_bytes(tmp.read_bytes() + (TLS_DIR / "ca.crt").read_bytes())
+    tmp.unlink()
+    (TLS_DIR / "ips.json").write_text(json.dumps(tls["ips"]))
+
+
+def tls_cover(ip):
+    """A phone used `ip`: make sure the certificate covers it (new network = new certificate)."""
+    if not tls["ctx"] or ip in tls["ips"] or not covered(ip):
+        return
+    tls["ips"] = [ip] + tls["ips"][:11]
+    try:
+        tls_issue()
+        tls["ctx"].load_cert_chain(TLS_DIR / "tvx.crt", TLS_DIR / "tvx.key")   # new connections get it
+        log(f"  HTTPS: certificate now covers {ip}")
+    except (OSError, subprocess.SubprocessError, ssl.SSLError) as err:
+        log(f"  HTTPS: couldn't sign for {ip}: {err}")
 
 
 def remote_info():
@@ -522,18 +634,39 @@ async def main():
                     help="optional: always show this address for the phone remote (normally it's found automatically)")
     ap.add_argument("--media", action="append", default=[], metavar="DIR",
                     help="another folder to look for videos and music in (can be repeated)")
+    ap.add_argument("--https-port", type=int, default=int(os.environ.get("TVX_HTTPS_PORT", 8443)),
+                    help="HTTPS port for phones (one-tap voice); 0 turns HTTPS off")
     args = ap.parse_args()
     MEDIA_DIRS.extend(args.media)
 
-    global PORT, PUBLIC_HOST
-    PORT, PUBLIC_HOST = args.port, args.public_host.strip()
+    global PORT, PUBLIC_HOST, HTTPS_PORT
+    PORT, PUBLIC_HOST, HTTPS_PORT = args.port, args.public_host.strip(), args.https_port
+
+    loop = asyncio.get_running_loop()
+    # A phone that hasn't installed the TVX certificate yet fails the HTTPS
+    # handshake when the remote checks for it: expected, not worth a log line.
+    def quiet_tls(loop_, context):
+        if isinstance(context.get("exception"), (ssl.SSLError, ConnectionError)) or "SSL" in context.get("message", ""):
+            return
+        loop_.default_exception_handler(context)
+    loop.set_exception_handler(quiet_tls)
 
     server = await asyncio.start_server(handle, args.bind, args.port, reuse_address=True, limit=16384)
     log(f"TVX serving {ROOT} on http://{args.bind}:{args.port}")
+    secure = None
+    if HTTPS_PORT:
+        try:
+            tls["ctx"] = tls_setup()
+        except (OSError, subprocess.SubprocessError, ssl.SSLError) as err:
+            log(f"  HTTPS off: {err}")
+            tls["ctx"] = None
+        if tls["ctx"]:
+            secure = await asyncio.start_server(handle, args.bind, HTTPS_PORT, ssl=tls["ctx"], reuse_address=True,
+                                                limit=16384, ssl_handshake_timeout=10)
+            log(f"  HTTPS for phones on port {HTTPS_PORT} (certificate covers: {', '.join(tls['ips']) or 'nothing yet'})")
     info = remote_info()
     log(f"  phone remote: {info['url']} ({info['source']})" if info["url"]
         else "  phone remote: address shown on the TV (found by TVX Companion on a Chromebook)")
-    loop = asyncio.get_running_loop()
     loop.create_task(keepalive())
 
     # On stop/restart (deploy.sh, systemd, Ctrl+C) say goodbye to every
@@ -545,6 +678,8 @@ async def main():
             loop.add_signal_handler(sig, stopping.set)
         except (NotImplementedError, RuntimeError):
             pass
+    if secure:
+        loop.create_task(secure.serve_forever())
     async with server:
         serve = loop.create_task(server.serve_forever())
         await stopping.wait()
@@ -557,6 +692,8 @@ async def main():
         for w in list(tvs | remotes):
             w.close()
         serve.cancel()
+        if secure:
+            secure.close()
         log("TVX server stopped")
 
 
