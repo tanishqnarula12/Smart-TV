@@ -40,7 +40,7 @@ A 10-foot TV home screen, an instant phone remote over Wi-Fi (buttons or touchpa
 | 💾 **On this device** | Your own videos and music from the Chromebook (Downloads, a USB drive, Linux files) in a row, with a full-screen player driven by the remote. Videos remember where you stopped; songs play on through the folder like an album. |
 | 🎵 **Now playing** | Press Home while Spotify or YouTube Music is playing and the music keeps going, like on a real TV. A *Now playing* card on the home screen shows the song; ⏯ on the phone pauses it, OK goes back to it. Starting a video pauses it. |
 | 💤 **Sleep timer** | *Settings → Sleep timer* (15–90 min) or say *"sleep in 30 minutes"*, even in the middle of a film. A minute's warning, then everything pauses and the screen goes black so ChromeOS can switch the display off. |
-| 🎙️ **Voice** | Tap the mic and talk: words appear on the TV as you speak, then run as a command. *"Open Netflix"*, *"lofi beats on YouTube"*, *"play Arijit Singh on Spotify"*, *"settings"*, *"home"*. Inside a video: *"pause"*, *"mute"*, *"skip"*. |
+| 🎙️ **Voice** | Tap the mic and talk: words appear on the TV as you speak, then run as a command. *"Open Netflix"*, *"lofi beats on YouTube"*, *"play Arijit Singh on Spotify"*, *"settings"*, *"home"*. Inside an app: *"pause"*, *"next episode"*, *"subtitles on"*, *"skip 30 seconds"*, *"go back"*, and *"play …"* / *"search for …"* search that app (JioHotstar, YouTube, Netflix, Prime Video, Spotify). |
 | 🧭 **Remote inside apps** | The TVX Companion extension moves a white focus ring through any site, one stop per video card (not every link in it), like a real TV. OK opens, Back goes to the app's previous page, Home always returns to TVX. |
 | ⏭️ **Skip ads** | Like the YouTube app on Android TV: when a site shows its **Skip** button, OK (or ⏩) presses it, or TVX presses it for you as soon as it appears (*Settings → Skip ads when possible*). |
 | 🖥️ **Looks like a TV** | Whole Chrome window goes full screen (no tabs, address bar or shelf), no mouse cursor, no scrollbars, a short boot splash. **The screen stays on** while you use it, even though ChromeOS doesn't count phone-remote presses as activity. |
@@ -220,7 +220,12 @@ The TV is just the Chromebook's screen, so nothing in TVX changes. ChromeOS's ow
 | "Home", "go back", "settings", "connect phone", "screensaver" | Navigation |
 | "Continue watching" | Jumps to that row |
 | "Sleep in 30 minutes", "set a sleep timer for an hour", "cancel the sleep timer" | Sleep timer (works inside apps too, without leaving the video) |
-| In a video: "pause", "play", "mute", "volume up", "skip", "rewind" | Controls the player |
+| Inside an app: "pause", "play", "mute", "louder", "quieter" | Controls the player |
+| Inside an app: "next" / "next episode", "previous", "skip ad" | The app's own Next/Previous, the ad's Skip button |
+| Inside an app: "subtitles on" / "turn off subtitles" | The app's subtitles |
+| Inside an app: "skip 30 seconds", "back 2 minutes", "rewind", "faster", "slower", "normal speed" | Seek and speed |
+| Inside an app: "full screen", "exit full screen", "go back" | Full screen; the app's previous page |
+| Inside an app: "search for Dhamaal", "play Pati Patni aur Panga", "watch …" | Searches **that** app (its search box, or its search page: JioHotstar, YouTube, Netflix, Prime Video, Spotify). Say "… on YouTube" to search YouTube instead |
 
 ## Under the hood
 
@@ -295,6 +300,12 @@ Nothing in TVX contains an IP address. Every time the TV page loads, the network
    - else the Chromebook's Wi-Fi or hotspot address from **TVX Companion**. ChromeOS doesn't give extensions its network list (`chrome.system.network` is for Chrome Apps only), but WebRTC does: in an extension's own pages Chrome lists the device's real addresses as ICE candidates (web pages only get random `.local` names). So a hidden offscreen page opens a WebRTC connection to nowhere (no STUN server, nothing sent), reads the addresses, skips loopback, link-local and ChromeOS-internal ones, prefers home-network ranges, and closes. It's checked when TVX loads, when it says the network came back, and every 5 minutes;
    - else `GET /api/remote-info` → `{"url","ip","port","source"}`: the server's own address on the network (the interface its default route uses). That works when the server runs on a normal computer, but not on the Chromebook, where it runs in the Linux container and only has ChromeOS's internal `100.115.92.x` address, which phones can't reach, so it's never offered. As a last resort, the server offers the address phones on the Wi-Fi used to reach it in the last 10 minutes.
 3. **Nothing found:** no address and no QR code, rather than a wrong one.
+
+### Sound and play on newer sites (Chrome's autoplay rule)
+
+Chrome only lets a page unmute a video, or start one with sound, after a real tap, click or key press on that page. Sites you use a lot are exempt (that's why YouTube always worked). Presses from the phone remote are synthetic, so on a newer site like JioHotstar play was refused (`NotAllowedError`) and unmuting paused the video (*"Unmuting failed and the element was paused instead because the user didn't interact with the document before"*). Chrome's *Sound: Allow* site setting doesn't change that (tested).
+
+So the first time a remote press that needs sound (OK, ⏯, ⏩/⏪, volume, the phone's Now playing controls, a voice command) reaches a page with video or audio that hasn't been unlocked, TVX Companion gives that page one real key press through Chrome's debugging interface (`chrome.debugger`, `Input.dispatchKeyEvent`). It uses **F24**, a key no keyboard has and no site listens to; Chrome ignores Shift and other modifier keys for this (also tested). That unlocks the page for as long as it's open, and the press then goes through. Chrome shows *"TVX Companion started debugging this browser"* for a moment while it does this: once per page load, which on apps like JioHotstar, YouTube and Netflix means once per session.
 
 ### Now playing on the phone
 
@@ -394,6 +405,7 @@ Items with `media: true` become picture cards; give one `action(item)` to run co
 - **Ads you can't skip stay.** TVX only presses a site's own Skip button. To get rid of ads entirely, use YouTube Premium, or install a content blocker (for example uBlock Origin Lite) in the Chromebook's Chrome.
 - **The Chromebook's own Back key inside apps** is Chrome's Back button, so it can still skip pages you opened with the remote; use the phone's Back there.
 - **Volume** buttons change the playing video's volume, not the Chromebook's system volume (web pages and extensions can't reach it).
+- **TV apps for JioHotstar, Netflix and Prime Video:** only YouTube offers a TV interface in the browser (`youtube.com/tv`). The others' TV apps are native Android TV, Tizen and webOS apps, not web pages: JioHotstar gives a TV the same page as a desktop, and Prime Video's `/tv` is an advert for its apps (checked). Their Android phone apps from the Play Store can run on a Chromebook, but the phone remote and the extension can't control Android apps, so TVX uses their websites.
 - **In-app navigation is generic.** It's tuned for YouTube's and Netflix's card layouts and works on most sites, but some players have their own controls; Netflix seeking goes through its own keyboard shortcuts.
 - **YouTube's TV app relies on YouTube treating Chrome as a TV.** It works today; if YouTube changes how it recognises TVs, switch to *Settings → YouTube → Website*. It also won't open a link to one specific video, so videos sent from the phone and *Continue watching* open on regular YouTube (full screen) instead. In the TV app, *Continue watching* knows the video but resumes it on regular YouTube too.
 - **Casting from the YouTube phone app** (*Watch on TV*) isn't set up; YouTube's TV app has *Settings → Link with TV code* for that, untested here. *Send link* works for any app's links.

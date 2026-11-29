@@ -58,8 +58,44 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     }, () => reply({ fill: false }));
     return true;                                     // answers asynchronously
   }
+  if (msg.activate && tab) {
+    activateTab(tab.id).then(() => reply({ ok: true }), (err) => { quiet(err); reply({ ok: false }); });
+    return true;
+  }
   if (msg.cmd) { runCommand(msg.cmd, tab).catch(quiet); return; }
 });
+
+/* ===========================================================================
+   SOUND AND PLAY ON NEW SITES (Chrome's autoplay rule)
+   Chrome only lets a page unmute a video or start it with sound after a real
+   tap, click or key press on that page, unless it's a site you use a lot
+   (YouTube). Presses from the phone remote don't count, so on a newer site
+   (JioHotstar...) play was refused and unmuting paused the video. content.js
+   asks once per page (only on a page with video or audio, on a press that
+   needs sound); the extension then gives the page one real key press (F24)
+   through Chrome's debugging interface, which unlocks it for good. Chrome
+   shows "started debugging this browser" for a moment while it does.
+   =========================================================================== */
+const activating = new Map();   // tabId -> promise
+function activateTab(tabId) {
+  if (activating.has(tabId)) return activating.get(tabId);
+  const target = { tabId };
+  const job = (async () => {
+    await chrome.debugger.attach(target, '1.3');
+    try {
+      for (const type of ['rawKeyDown', 'keyUp']) {
+        // F24: a real key press (Chrome ignores Shift and other modifiers for this) that
+        // no keyboard has and no site listens to.
+        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent',
+          { type, key: 'F24', code: 'F24', windowsVirtualKeyCode: 135, nativeVirtualKeyCode: 135 });
+      }
+    } finally {
+      await chrome.debugger.detach(target).catch(() => {});
+    }
+  })().finally(() => activating.delete(tabId));
+  activating.set(tabId, job);
+  return job;
+}
 
 /* Requests from the TVX home screen (bridge.js). */
 async function runCommand(cmd, tab) {

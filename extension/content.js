@@ -363,25 +363,96 @@
     return Math.min(600, Math.max(1, Math.round(/^h/.test(m[2]) ? n * 60 : n)));
   }
 
-  // Voice phrases that make sense inside a playing app. Returns true if handled.
+  /* Voice inside an app. Returns true if handled here; anything else goes to
+     TVX ("open Netflix", "lofi beats on YouTube", "home"...). Understood here:
+       pause / play / resume                     mute / unmute / louder / quieter
+       next / next episode / previous / skip ad  subtitles on / off
+       skip 30 seconds / back 2 minutes / rewind faster / slower / normal speed
+       go back                                   full screen / exit full screen
+       search for … / play … / watch … / find …  -> searched in THIS app
+       sleep in 30 minutes / cancel the sleep timer                              */
+  const SITE_SEARCH = [   // apps whose search box isn't always on screen
+    [/(^|\.)youtube\.com$/, (q) => `https://www.youtube.com/results?search_query=${q}`],
+    [/(^|\.)netflix\.com$/, (q) => `https://www.netflix.com/search?q=${q}`],
+    [/(^|\.)primevideo\.com$/, (q) => `https://www.primevideo.com/search/?phrase=${q}`],
+    [/(^|\.)hotstar\.com$/, (q) => `https://www.hotstar.com/in/explore?search_query=${q.replace(/%20/g, '+')}`],   // as Hotstar's own links
+    [/(^|\.)spotify\.com$/, (q) => `https://open.spotify.com/search/${q}`],
+  ];
+  const NUMBER_WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty five': 45, sixty: 60, ninety: 90 };
+  const num = (w) => (/^\d+$/.test(w) ? Number(w) : NUMBER_WORDS[w]);
+
+  function searchHere(query) {
+    const q = query.trim();
+    if (!q) return false;
+    if (isYouTubeTV()) { tvSearch(q); showOsd(`🔎  ${q}`, 1500); return true; }
+    const field = findSearchField();
+    if (field && field.getClientRects().length) {
+      typeText(q);
+      submitText();
+      showOsd(`🔎  ${q}`, 1500);
+      return true;
+    }
+    const site = SITE_SEARCH.find(([re]) => re.test(location.hostname));
+    if (!site) return false;                              // no search here: TVX searches YouTube/Google
+    location.assign(site[1](encodeURIComponent(q)));
+    return true;
+  }
+
   function voiceHere(text) {
-    const t = text.toLowerCase().replace(/[.,!?]+$/, '').trim();
+    const t = text.toLowerCase().replace(/[.,!?]+$/, '').replace(/\s+/g, ' ').trim();
     const sleep = sleepMinutes(t);
     if (sleep !== null) {
       try { chrome.runtime.sendMessage({ cmd: { sleep } }).catch(() => {}); } catch {}
       showOsd(sleep ? `💤  Sleep in ${sleep} min` : '💤  Sleep timer off', 1800);
       return true;
     }
+    // Goes to TVX: other apps and sites, and TVX's own commands.
+    if (/ on (youtube|netflix|spotify|google|prime( video)?|hotstar|jio ?hotstar)$/.test(t)) return false;
+    if (/^(open|launch|start|go to|switch to) /.test(t) || /^(go )?(to )?home( screen)?$|^settings$/.test(t)) return false;
+
+    if (/^(go )?back$/.test(t)) { if (!goBackInPage()) return false; showOsd('←  Back'); return true; }
     const m = mainVideo();
-    if (!m) return false;
-    const v = m.video;
-    if (/^(pause|stop)( it| the video)?$/.test(t)) { if (!v.paused) togglePlay(v); else showOsd('❚❚  Paused'); return true; }
-    if (/^(play|resume|continue)( it| the video)?$/.test(t)) { if (v.paused) togglePlay(v); else showOsd('▶  Play'); return true; }
-    if (/^(un)?mute$/.test(t)) { changeVolume(v, 0); return true; }
-    if (/^(volume up|louder|increase volume)$/.test(t)) { changeVolume(v, 0.2); return true; }
-    if (/^(volume down|quieter|softer|decrease volume)$/.test(t)) { changeVolume(v, -0.2); return true; }
-    if (/^(skip|forward|fast forward|skip ahead)$/.test(t)) { seek(v, 30); return true; }
-    if (/^(rewind|go back( a bit)?|back 10)$/.test(t)) { seek(v, -SEEK_SECONDS); return true; }
+    const v = m ? m.video : (mediaEls().find((x) => !x.paused || x.currentTime > 0) || null);
+    if (/^(next|next (episode|video|song|track|one)|skip (this )?(song|track|video|episode)|play next)$/.test(t)) return mediaCommand('next') || (showOsd('No next here'), true);
+    if (/^(previous|previous (episode|video|song|track|one)|last (song|video)|go to (the )?previous( one)?)$/.test(t)) return mediaCommand('prev') || (showOsd('No previous here'), true);
+    if (/^skip (the )?ads?$/.test(t)) {
+      const btn = isYouTubeTV() ? tvSkipButton() : skipButton();
+      if (btn) { if (isYouTubeTV()) pressTvSkip(btn); else pressSkip(btn); } else showOsd(adPlaying() ? 'This ad can’t be skipped yet' : 'No ad to skip', 1400);
+      return true;
+    }
+    const cc = t.match(/^(?:turn |switch )?(?:subtitles?|captions?|cc)(?: (on|off))?$|^(?:turn |switch )(on|off) (?:the )?(?:subtitles?|captions?)$/);
+    if (cc) {
+      const want = cc[1] || cc[2];
+      const now = captions(v);
+      if (!now.has) { showOsd('No subtitles here'); return true; }
+      if (!want || (want === 'on') !== now.on) toggleCaptions(v); else showOsd(now.on ? 'Subtitles on' : 'Subtitles off');
+      return true;
+    }
+    if (/^(full ?screen|go full ?screen|make it (full ?screen|bigger))$/.test(t)) { if (!filled) setFill(true); return true; }
+    if (/^(exit|leave|close) full ?screen$|^(small|smaller) screen$/.test(t)) { if (filled) setFill(false); return true; }
+    const jump = t.match(/^(?:skip|forward|go forward|fast forward|jump)(?: ahead)?(?: by)? (\d+|[a-z]+(?: five)?) ?(seconds?|secs?|minutes?|mins?)$|^(?:go )?back(?: by)? (\d+|[a-z]+(?: five)?) ?(seconds?|secs?|minutes?|mins?)$|^rewind (\d+|[a-z]+(?: five)?) ?(seconds?|secs?|minutes?|mins?)$/);
+    if (jump && v) {
+      const n = num(jump[1] || jump[3] || jump[5]);
+      const unit = jump[2] || jump[4] || jump[6];
+      if (n) { seek(v, (jump[1] ? 1 : -1) * n * (/^m/.test(unit) ? 60 : 1)); return true; }
+    }
+    if (v) {
+      if (/^(pause|stop)( it| the video| the song| this| playback)?$/.test(t)) { if (!v.paused) togglePlay(v); else showOsd('❚❚  Paused'); return true; }
+      if (/^(play|resume|continue|unpause|start)( it| the video| the song| playing| playback)?$/.test(t)) { if (v.paused) togglePlay(v); else showOsd('▶  Play'); return true; }
+      if (/^(un ?mute|mute)( it| the (video|sound|tv))?$/.test(t)) { if (v.muted !== /^mute/.test(t)) changeVolume(v, 0); else showOsd(v.muted ? '🔇  Muted' : '🔊  Sound on'); return true; }
+      if (/^(volume up|louder|increase (the )?volume|turn (it )?up)$/.test(t)) { changeVolume(v, 0.2); return true; }
+      if (/^(volume down|quieter|softer|decrease (the )?volume|turn (it )?down|lower (the )?volume)$/.test(t)) { changeVolume(v, -0.2); return true; }
+      if (/^(skip|forward|fast forward|skip ahead)$/.test(t)) { seek(v, 30); return true; }
+      if (/^(rewind|go back a bit|back a bit|back 10)$/.test(t)) { seek(v, -SEEK_SECONDS); return true; }
+      if (/^(faster|speed up|play faster)$/.test(t) && !isNetflix) { v.playbackRate = Math.min(2, v.playbackRate + 0.25); showOsd(`Speed ${v.playbackRate}×`); return true; }
+      if (/^(slower|slow down|play slower)$/.test(t) && !isNetflix) { v.playbackRate = Math.max(0.5, v.playbackRate - 0.25); showOsd(`Speed ${v.playbackRate}×`); return true; }
+      if (/^(normal speed|regular speed|reset (the )?speed)$/.test(t)) { v.playbackRate = 1; showOsd('Speed 1×'); return true; }
+    } else if (/^(pause|play|resume|stop)$/.test(t)) {
+      return mediaCommand(t === 'pause' || t === 'stop' ? 'pause' : 'toggle');
+    }
+    // "search for …", "play …", "watch …": in this app.
+    const s = t.match(/^(?:search(?: for)?|find|look (?:up|for)|play|watch|show me|put on) (.+)$/);
+    if (s) return searchHere(text.replace(/^\s*(search( for)?|find|look (up|for)|play|watch|show me|put on)\s+/i, '').replace(/[.!?]+$/, ''));
     return false;
   }
 
@@ -873,12 +944,33 @@
     return false;
   }
 
+  /* Chrome's autoplay rule: this page may only unmute or start a video with
+     sound after a real press (see background.js, SOUND AND PLAY ON NEW SITES).
+     Before the first press that could need sound, ask the extension to give
+     the page one; never on pages without video or audio, never for Pause. */
+  const SOUND_KEYS = new Set(['Enter', 'PlayPause', 'Forward', 'Rewind', 'VolumeUp', 'VolumeDown', 'Mute', 'Fullscreen']);
+  let unlocking = null;
+  function needsUnlock(msg) {
+    if (!navigator.userActivation || navigator.userActivation.hasBeenActive) return false;
+    if (!document.querySelector('video, audio') && !(navigator.mediaSession && navigator.mediaSession.metadata)) return false;
+    return (msg.t === 'key' && SOUND_KEYS.has(msg.k)) || (msg.t === 'media' && msg.a !== 'pause')
+      || msg.t === 'click' || (msg.t === 'voice' && msg.s === 'final');
+  }
+  function unlock() {
+    unlocking ||= chrome.runtime.sendMessage({ activate: true }).catch(() => null).finally(() => { unlocking = null; });
+    return unlocking;
+  }
+
   const MESSAGES = new Set(['key', 'text', 'submit', 'voice', 'ptr', 'click', 'scroll', 'media', 'np-info', 'osd']);
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (!msg || !MESSAGES.has(msg.t)) return;          // not for us
     if (msg.t !== 'media' && msg.t !== 'np-info' && msg.t !== 'osd') hideCursor();
-    let result = false;
-    try { result = handle(msg); } catch (err) { console.warn('[TVX]', err); }
-    reply(typeof result === 'object' && result ? result : { handled: !!result });
+    const run = () => {
+      let result = false;
+      try { result = handle(msg); } catch (err) { console.warn('[TVX]', err); }
+      reply(typeof result === 'object' && result ? result : { handled: !!result });
+    };
+    if (needsUnlock(msg)) { unlock().then(run, run); return true; }   // answers after the page is unlocked
+    run();
   });
 })();
